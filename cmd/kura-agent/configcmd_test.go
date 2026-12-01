@@ -64,8 +64,8 @@ func TestApplyAddsExclusion(t *testing.T) {
 	if strings.Contains(got, "task") {
 		t.Errorf("planification refaite sans raison : %v", got)
 	}
-	if !strings.Contains(got, "validate") || f.validated == sys.configFile || f.offline {
-		t.Errorf("validate doit porter sur le candidat, avec le bucket : %v (%s)", got, f.validated)
+	if !strings.Contains(got, "validate") || f.validated == sys.configFile || f.mode != validateNoPing {
+		t.Errorf("validate doit porter sur le candidat, avec le bucket, sans signal de test au bilan : %v (%s, mode %d)", got, f.validated, f.mode)
 	}
 	if _, err := os.Stat(f.validated); !os.IsNotExist(err) {
 		t.Errorf("candidat laissé derrière : %v", err)
