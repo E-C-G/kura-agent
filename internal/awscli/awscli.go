@@ -401,6 +401,12 @@ func filterMatcher(source string, include, exclude []string, windows bool) func(
 	return func(path string) bool { return !included(path) || excluded(path) }
 }
 
+// ExcludeMatcherFor : comme ExcludeMatcher, pour les chemins d'un système donné
+// (Windows : casse et sens des barres ignorés), quel que soit celui qui exécute.
+func ExcludeMatcherFor(source string, patterns []string, windows bool) func(string) bool {
+	return excludeMatcher(source, patterns, windows)
+}
+
 func excludeMatcher(source string, patterns []string, windows bool) func(string) bool {
 	sep, norm := "/", func(s string) string { return s }
 	if windows {
