@@ -136,7 +136,7 @@ ni sens des barres sous Windows, chemins Unix tels quels ailleurs.
 
 ## Compiler
 
-Go 1.26 ou plus récent. Première fois, avec accès à Internet :
+Go 1.27 ou plus récent. Première fois, avec accès à Internet :
 
 ```sh
 go mod tidy          # télécharge les dépendances et crée go.sum
