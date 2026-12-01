@@ -59,6 +59,15 @@ func SecureDataDir(dir string) error {
 // ProgramDir : pas de dossier propre à l'agent sous Linux et macOS (exécutable dans BinDir).
 func ProgramDir() string { return "" }
 
+// InstalledExe : exécutable lancé par le service, comme l'a choisi InstallBinary
+// (/usr/bin pour le paquet deb, sinon BinDir).
+func InstalledExe() string {
+	if _, err := os.Stat("/usr/bin/kura-agent"); err == nil {
+		return "/usr/bin/kura-agent"
+	}
+	return filepath.Join(BinDir, "kura-agent")
+}
+
 // InstallBinary : exécutable déjà dans /usr/bin ou /usr/local/bin, gardé tel quel ;
 // sinon copié dans BinDir. gui toujours vide (pas d'icône).
 func InstallBinary(string) (exe, gui string, err error) {

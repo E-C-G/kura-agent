@@ -216,6 +216,9 @@ func ProgramDir() string {
 // GUIName est la version sans console de l'exécutable (icône, commandes élevées).
 const GUIName = "kura-agentw.exe"
 
+// InstalledExe : exécutable installé par install (celui que lance la tâche \Kura\Sync).
+func InstalledExe() string { return filepath.Join(ProgramDir(), "kura-agent.exe") }
+
 // InstallBinary copie l'exécutable courant dans dir, avec kura-agentw.exe s'il est à
 // côté, et renvoie leurs chemins (gui vide s'il manque). Un binaire en cours
 // d'exécution (icônes ouvertes) ne peut pas être écrasé mais peut être renommé :
