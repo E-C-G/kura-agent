@@ -20,6 +20,9 @@ func ProgramDir() string { return "" }
 // GUIName est la version sans console de l'exécutable.
 const GUIName = "kura-agentw.exe"
 
+// InstalledExe : pas encore écrit pour ce système.
+func InstalledExe() string { return "" }
+
 // InstallBinary : pas encore écrit pour ce système.
 func InstallBinary(string) (string, string, error) { return "", "", notImplemented() }
 

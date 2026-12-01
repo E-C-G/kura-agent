@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/E-C-G/kura-agent/internal/awsinstall"
+	"github.com/E-C-G/kura-agent/internal/confedit"
 	"github.com/E-C-G/kura-agent/internal/creds"
 	"github.com/E-C-G/kura-agent/internal/launchd"
 	"github.com/E-C-G/kura-agent/internal/lock"
@@ -38,9 +39,11 @@ type system struct {
 	legacyAccount   func(name string) bool // compte svc-kura d'une version précédente
 	removeAccount   func(name string) error
 	accountSID      func(name string) (string, error)
-	validate        func(configFile string) int
-	registerTask    func(xml string) error
-	deleteTask      func() error
+	// validate vérifie le fichier (comme kura-agent validate) et écrit son rapport
+	// dans out ; offline : sans le bucket ni le bilan.
+	validate     func(configFile string, offline bool, out io.Writer) int
+	registerTask func(xml string) error
+	deleteTask   func() error
 	// Windows : tâche \Kura\Restore (restauration depuis l'icône).
 	registerRestoreTask func(xml string) error
 	deleteRestoreTask   func() error
@@ -53,6 +56,14 @@ type system struct {
 	ensureAWS func(tempDir, want string, candidates []string) (awsinstall.Result, error)
 	remove    func(path string) error
 	now       func() time.Time
+	sleep     func(time.Duration)
+
+	// Modification de la configuration (config apply, éditeur de l'icône).
+	secureEditDir func(dir string) error             // <données>/edit, réservé aux administrateurs
+	installedExe  func() string                      // exécutable lancé par la planification
+	auditConfig   func(entry string) error           // journal config-changes.log
+	reportConfig  func(*config.Config, string) error // trace au bilan (healthchecks /log)
+	currentUser   func() string                      // compte du processus (élévation)
 
 	// Linux : compte de service, timer systemd à la place de la tâche Windows,
 	// exécutable copié dans /usr/local/bin.
@@ -88,7 +99,7 @@ func realSystem() system {
 		legacyAccount:   func(n string) bool { _, err := setup.LocalAccountSID(n); return err == nil },
 		removeAccount:   setup.RemoveAccount,
 		accountSID:      setup.AccountSID,
-		validate:        func(f string) int { return cmdValidate([]string{"--config", f}) },
+		validate:        runValidate,
 		registerTask:    schedtask.Register,
 		deleteTask:      schedtask.Delete,
 		registerRestoreTask: func(def string) error {
@@ -102,13 +113,20 @@ func realSystem() system {
 		ensureAWS: func(dir, want string, c []string) (awsinstall.Result, error) {
 			return awsinstall.System(os.Stdout, dir).Ensure(want, c)
 		},
-		remove:     os.Remove,
-		now:        time.Now,
-		vault:      vault(),
-		dataDir:    paths.DataDir(),
-		configFile: paths.ConfigFile(),
-		awsWorkDir: filepath.Join(paths.DataDir(), "awscli"),
-		out:        os.Stdout,
+		remove: os.Remove,
+		now:    time.Now,
+		sleep:  time.Sleep,
+
+		secureEditDir: secureEditDir,
+		installedExe:  installedExe,
+		auditConfig:   appendAudit(paths.LogsDir()),
+		reportConfig:  reportConfigChange,
+		currentUser:   sessionUser,
+		vault:         vault(),
+		dataDir:       paths.DataDir(),
+		configFile:    paths.ConfigFile(),
+		awsWorkDir:    filepath.Join(paths.DataDir(), "awscli"),
+		out:           os.Stdout,
 	}
 	if runtime.GOOS == "linux" {
 		timers := systemd.System()
@@ -382,16 +400,6 @@ func install(sys system, opt installOptions) int {
 		step("%d secret(s) du paquet enregistré(s) dans le coffre", len(pkg.Credentials))
 	}
 
-	backup, err := installConfigData(cfgData, cfgPath, sys.configFile, sys.now())
-	if err != nil {
-		return fail(exitInstallFailed, "copie de la configuration : %v", err)
-	}
-	if backup != "" {
-		step("configuration installée dans %s (ancienne version : %s)", sys.configFile, filepath.Base(backup))
-	} else {
-		step("configuration : %s", sys.configFile)
-	}
-
 	exe, gui, err := sys.installBinary(sys.programDir())
 	if err != nil {
 		return fail(exitInstallFailed, "copie de l'exécutable : %v", err)
@@ -434,17 +442,38 @@ func install(sys system, opt installOptions) int {
 	}
 
 	if !skipValidate {
+		// Le texte vérifié est celui qui sera installé, et il ne l'est qu'une fois
+		// vérifié : une configuration en échec ne remplace jamais celle en place.
+		candidate, cleanup, err := writeCandidate(sys, cfgData)
+		if err != nil {
+			return fail(exitInstallFailed, "%v", err)
+		}
 		fmt.Fprintln(out, "\nVérification (validate) :")
-		if code := sys.validate(sys.configFile); code != 0 {
+		code := sys.validate(candidate, false, out)
+		cleanup()
+		if code != 0 {
 			name := schedtask.Name
 			if sys.linux {
 				name = systemd.TimerName
 			} else if sys.darwin {
 				name = launchd.Label
 			}
-			return fail(exitInstallFailed, "validate a échoué : planification %s non créée ni modifiée. Corriger puis relancer install.", name)
+			return fail(exitInstallFailed, "validate a échoué : configuration en place et planification %s inchangées. Corriger puis relancer install.", name)
 		}
 		fmt.Fprintln(out)
+	}
+
+	backup, err := installConfigData(cfgData, cfgPath, sys.configFile, sys.now())
+	if err != nil {
+		return fail(exitInstallFailed, "copie de la configuration : %v", err)
+	}
+	if backup != "" {
+		step("configuration installée dans %s (ancienne version : %s)", sys.configFile, filepath.Base(backup))
+		if err := confedit.Prune(sys.configFile, confedit.KeepBackups); err != nil {
+			fmt.Fprintf(out, "Attention : anciennes copies de la configuration non supprimées : %v\n", err)
+		}
+	} else {
+		step("configuration : %s", sys.configFile)
 	}
 
 	if sys.linux {

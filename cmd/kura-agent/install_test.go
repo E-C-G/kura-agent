@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -39,6 +40,12 @@ type fakeSys struct {
 	msis       []string
 	removed    []string
 	password   string
+	validated  string // dernier fichier passé à validate
+	offline    bool   // validate appelé hors ligne
+	taskErr    error  // registerTask échoue
+	busy       int    // acquireLock répond ErrBusy ce nombre de fois
+	audits     []string
+	reports    []string
 }
 
 func (f *fakeSys) system(dir string) system {
@@ -57,12 +64,23 @@ func (f *fakeSys) system(dir string) system {
 		legacyAccount:   func(n string) bool { return f.legacy },
 		removeAccount:   func(n string) error { f.calls = append(f.calls, "rmaccount:"+n); return nil },
 		accountSID:      func(n string) (string, error) { return "S-1-5-21-9-9-9-2000", nil },
-		validate: func(c string) int {
+		validate: func(c string, offline bool, out io.Writer) int {
 			f.calls = append(f.calls, "validate")
+			f.validated, f.offline = c, offline
+			if _, err := os.Stat(c); err != nil {
+				f.t.Errorf("validate sur un fichier absent : %v", err)
+			}
 			return f.validate
 		},
-		registerTask: func(x string) error { f.calls = append(f.calls, "task"); f.xml = x; return nil },
-		deleteTask:   func() error { f.calls = append(f.calls, "rmtask"); return nil },
+		registerTask: func(x string) error {
+			f.calls = append(f.calls, "task")
+			if f.taskErr != nil {
+				return f.taskErr
+			}
+			f.xml = x
+			return nil
+		},
+		deleteTask: func() error { f.calls = append(f.calls, "rmtask"); return nil },
 		registerRestoreTask: func(x string) error {
 			f.calls = append(f.calls, "restoretask")
 			f.restoreXML = x
@@ -75,6 +93,10 @@ func (f *fakeSys) system(dir string) system {
 		},
 		acquireLock: func() (lock.Release, error) {
 			f.calls = append(f.calls, "lock")
+			if f.busy > 0 {
+				f.busy--
+				return nil, lock.ErrBusy
+			}
 			return func() {}, f.lockErr
 		},
 		askSecret: func(p string) (string, error) {
@@ -95,12 +117,18 @@ func (f *fakeSys) system(dir string) system {
 			f.asked = append(f.asked, "aws:"+n)
 			return "AKIDTEST:secret", f.askErr
 		},
-		now:        func() time.Time { return time.Date(2026, 10, 26, 9, 0, 0, 0, time.Local) },
-		vault:      creds.Store{Dir: filepath.Join(data, "credentials")},
-		dataDir:    data,
-		configFile: filepath.Join(data, "config.yaml"),
-		awsWorkDir: filepath.Join(data, "awscli"),
-		out:        &strings.Builder{},
+		now:           func() time.Time { return time.Date(2026, 10, 26, 9, 0, 0, 0, time.Local) },
+		sleep:         func(time.Duration) {},
+		secureEditDir: func(d string) error { return os.MkdirAll(d, 0o700) },
+		installedExe:  func() string { return filepath.Join(dir, "prog", "kura-agent.exe") },
+		auditConfig:   func(e string) error { f.audits = append(f.audits, e); return nil },
+		reportConfig:  func(_ *config.Config, sum string) error { f.reports = append(f.reports, sum); return nil },
+		currentUser:   func() string { return "admin" },
+		vault:         creds.Store{Dir: filepath.Join(data, "credentials")},
+		dataDir:       data,
+		configFile:    filepath.Join(data, "config.yaml"),
+		awsWorkDir:    filepath.Join(data, "awscli"),
+		out:           &strings.Builder{},
 	}
 }
 

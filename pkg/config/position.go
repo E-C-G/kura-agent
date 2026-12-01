@@ -162,6 +162,16 @@ func locate(data []byte, err error) error {
 	return verrs
 }
 
+// FieldPosition : place, dans le texte data, du champ désigné par un chemin de
+// FieldError (1:1 si le texte est illisible).
+func FieldPosition(data []byte, field string) (line, column int) {
+	var root yaml.Node
+	if yaml.Unmarshal(data, &root) != nil {
+		return 1, 1
+	}
+	return fieldPosition(&root, field)
+}
+
 // pathSegment : « jobs[1] » → jobs, [1].
 var pathSegment = regexp.MustCompile(`^([^\[\]]*)((?:\[\d+\])*)$`)
 var pathIndex = regexp.MustCompile(`\[(\d+)\]`)

@@ -68,3 +68,22 @@ func TestRestoreWebhook(t *testing.T) {
 		t.Fatal("sans destination :", err)
 	}
 }
+
+// Modification de la configuration : /log seulement ; webhook jamais appelé.
+func TestConfigChanged(t *testing.T) {
+	s := newServer(t, nil)
+	sum := "configuration modifiée depuis l'icône par eric (+1 −0 lignes)"
+	err := ConfigChanged(context.Background(), &config.Report{Type: config.ReportHealthchecks, URL: s.URL + "/ping/abc"}, creds.Store{}, opts(s, ""), sum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(s.hits) != 1 || s.hits[0].path != "/ping/abc/log" || !strings.Contains(s.hits[0].body, sum) {
+		t.Fatalf("%+v", s.hits)
+	}
+	w := newServer(t, nil)
+	err = ConfigChanged(context.Background(), &config.Report{Type: config.ReportWebhook, URL: w.URL + "/hook", Token: "credential:t"},
+		creds.Store{Dir: t.TempDir()}, opts(w, ""), sum)
+	if len(w.hits) != 0 {
+		t.Fatalf("webhook appelé : %+v (err %v)", w.hits, err)
+	}
+}

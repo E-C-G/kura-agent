@@ -21,6 +21,7 @@ var commandNeeds = map[string][]platform.Feature{
 	"import":      {platform.Vault},
 	"restore":     {platform.Vault},
 	"install":     {platform.Install, platform.Scheduling, platform.Vault, platform.AWSCLISetup}, // icône : si elle existe
+	"config":      {platform.Install, platform.Scheduling, platform.Vault},
 	"uninstall":   {platform.Install, platform.Scheduling},
 	"suspend":     {platform.Scheduling},
 	"tray":        {platform.Tray},

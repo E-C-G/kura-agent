@@ -107,3 +107,22 @@ func (w *webhook) deliverJSON(ctx context.Context, build func(sent time.Time) an
 	}
 	return send(ctx, w.opt, w.url, body, w.headers(sent, body))
 }
+
+// ConfigChanged signale une modification de la configuration (éditeur de l'icône,
+// config apply) : healthchecks reçoit la ligne sur <url>/log, sans changer l'état du
+// check. Le webhook n'est pas appelé : le format de ses messages ne prévoit pas cet
+// événement.
+func ConfigChanged(ctx context.Context, r *config.Report, store creds.Store, o Options, summary string) error {
+	rep, err := New(r, store, o)
+	if err != nil || rep == nil {
+		return err
+	}
+	if h, ok := rep.(*healthchecks); ok {
+		body := "kura-agent : " + summary
+		if len(body) > bodyLimit {
+			body = body[:bodyLimit]
+		}
+		return send(ctx, h.opt, h.endpoint("/log"), []byte(body), http.Header{"Content-Type": {"text/plain; charset=utf-8"}})
+	}
+	return nil
+}

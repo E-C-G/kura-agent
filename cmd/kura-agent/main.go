@@ -55,6 +55,8 @@ Usage :
   kura-agent credentials list
   kura-agent import   FICHIER.kura [--config FICHIER] [--no-test] [--force] [--keep]
   kura-agent install   [--config FICHIER] [--skip-validate]
+  kura-agent config apply FICHIER [--offline] [--wait] [--expect-sha256 EMPREINTE]
+  kura-agent config edit
   kura-agent uninstall [--purge]
   kura-agent suspend  DURÉE | tomorrow | off
   kura-agent tray     [--config FICHIER]
@@ -77,6 +79,11 @@ Commandes :
                remplacer l'ancienne ; console d'administration
   install      installe ou met à jour : exécutable, configuration,
                secrets manquants, validate, tâche \Kura\Sync ; console d'administration
+  config       apply : remplace la configuration installée par FICHIER, vérifié d'abord
+               (validate sur le fichier, secrets manquants saisis), ancienne version
+               gardée (config.yaml.<date>.bak, 20 au plus), planification refaite si
+               besoin ; rien ne change en cas d'échec ; console d'administration.
+               edit : éditeur de l'icône (Windows), lancé après l'invite UAC
   uninstall    retire la tâche, le compte et l'exécutable ; --purge efface aussi les données
   suspend      suspend la planification (ex. 1h, tomorrow = demain 08:00) ; off pour reprendre
   tray         icône de la barre de notification (kura-agentw.exe, lancée à l'ouverture de session)
@@ -115,6 +122,8 @@ func main() {
 		code = cmdCredentials(os.Args[2:])
 	case "install":
 		code = cmdInstall(os.Args[2:])
+	case "config":
+		code = cmdConfig(os.Args[2:])
 	case "import":
 		code = cmdImport(os.Args[2:])
 	case "suspend":
@@ -365,77 +374,95 @@ func cmdValidate(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return runner.ExitConfig
 	}
+	return runValidate(*cfgPath, *offline, os.Stdout)
+}
+
+// runValidate vérifie la configuration du fichier path et écrit une ligne OK / ÉCHEC
+// par point dans out. offline : sans accès au bucket ni envoi au bilan.
+func runValidate(path string, offline bool, out io.Writer) int {
+	printf := func(format string, a ...any) { fmt.Fprintf(out, format, a...) }
 	ok := true
 	check := func(label string, err error) {
 		if err != nil {
 			ok = false
-			fmt.Printf("ÉCHEC  %s\n       %s\n", label, strings.ReplaceAll(err.Error(), "\n", "\n       "))
+			printf("ÉCHEC  %s\n       %s\n", label, strings.ReplaceAll(err.Error(), "\n", "\n       "))
 			return
 		}
-		fmt.Printf("OK     %s\n", label)
+		printf("OK     %s\n", label)
 	}
 
-	cfg, err := config.Load(*cfgPath, config.LoadOptions{CheckSystem: true, StagingDir: paths.StagingDir()})
-	check("configuration "+*cfgPath, err)
-	if cfg == nil {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		check("configuration "+path, fmt.Errorf("lecture de la configuration : %w", err))
 		return runner.ExitConfig
 	}
+	cfg, err := config.Parse(data, config.LoadOptions{CheckSystem: true, StagingDir: paths.StagingDir()})
+	if err != nil {
+		// Chaque erreur avec sa place dans le fichier.
+		var lines []string
+		for _, p := range config.Problems(data, err) {
+			lines = append(lines, p.String())
+		}
+		check("configuration "+path, errors.New(strings.Join(lines, "\n")))
+		return runner.ExitConfig
+	}
+	check("configuration "+path, nil)
 	if err := platformConfig(cfg); err != nil {
 		check("fonctions demandées sous "+platform.OSName(), err)
 	}
 	for _, t := range checkPrepareTools(cfg) {
 		check(t.Field+" "+t.Path, t.Err)
 		if t.Err == nil && t.Version != "" {
-			fmt.Printf("       version %s\n", t.Version)
+			printf("       version %s\n", t.Version)
 		}
 	}
 	for _, w := range cfg.Warnings() {
-		fmt.Printf("ATTENTION %s\n", w)
+		printf("ATTENTION %s\n", w)
 	}
 	for _, c := range checkDockerVolumes(cfg) {
 		check("volumes Docker de "+c.ID, c.Err)
 		if c.Err == nil {
-			fmt.Printf("       %s\n", c.Detail)
+			printf("       %s\n", c.Detail)
 		}
 	}
 	for _, k := range checkGPGKeys(cfg) {
 		check("clés gpg de "+k.ID, k.Err)
 		if k.Err == nil {
-			fmt.Printf("       %s\n", strings.Join(k.Fingerprints, ", "))
+			printf("       %s\n", strings.Join(k.Fingerprints, ", "))
 		}
 		for _, w := range k.Warnings {
-			fmt.Printf("ATTENTION %s\n", w)
+			printf("ATTENTION %s\n", w)
 		}
 	}
 	for _, c := range checkDBConnections(cfg) {
 		if c.Note != "" {
-			fmt.Printf("INFO   base %s : %s\n", c.ID, c.Note)
+			printf("INFO   base %s : %s\n", c.ID, c.Note)
 			continue
 		}
 		check("base "+c.ID+" : connexion", c.Err)
 		if c.Err == nil {
-			fmt.Printf("       bases exportées : %s\n", strings.Join(c.Databases, ", "))
+			printf("       bases exportées : %s\n", strings.Join(c.Databases, ", "))
 		}
 	}
 	aws, err := resolveAWS(cfg.Profile.AWSCLI)
 	check("AWS CLI", err)
 	if err == nil {
-		out, err := exec.Command(aws, "--version").CombinedOutput()
+		ver, err := exec.Command(aws, "--version").CombinedOutput()
 		if err == nil {
-			fmt.Printf("       %s\n", strings.TrimSpace(string(out)))
+			printf("       %s\n", strings.TrimSpace(string(ver)))
 		}
 		check("AWS CLI exécutable", err)
 		keys, err := awsKeysEnv(cfg)
 		if cfg.Profile.AWSCredentials != "" {
 			check("clés d'accès "+cfg.Profile.AWSCredentials, err)
 		}
-		if !*offline && err == nil {
+		if !offline && err == nil {
 			cmd := exec.Command(aws, "s3api", "head-bucket", "--bucket", cfg.Profile.Bucket,
 				"--endpoint-url", cfg.Profile.Endpoint)
 			cmd.Env = append(append(os.Environ(), awscli.Env(cfg.Profile)...), keys...)
-			out, err := cmd.CombinedOutput()
+			res, err := cmd.CombinedOutput()
 			if err != nil {
-				err = fmt.Errorf("%v : %s", err, strings.TrimSpace(string(out)))
+				err = fmt.Errorf("%v : %s", err, strings.TrimSpace(string(res)))
 			}
 			via := cfg.Profile.AWSCredentials
 			if via == "" {
@@ -446,7 +473,7 @@ func cmdValidate(args []string) int {
 	}
 	if r := cfg.Notify.Report; r != nil {
 		label := "bilan : " + r.Type
-		if *offline {
+		if offline {
 			_, err := report.New(r, vault(), reportOptions(cfg))
 			check(label+" (secrets résolus, pas d'envoi)", err)
 		} else {
@@ -455,7 +482,7 @@ func cmdValidate(args []string) int {
 			cancel()
 			check(label, err)
 			if err == nil && note != "" {
-				fmt.Printf("       %s\n", note)
+				printf("       %s\n", note)
 			}
 		}
 	}
