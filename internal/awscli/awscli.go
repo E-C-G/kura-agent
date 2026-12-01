@@ -117,7 +117,15 @@ type Counts struct {
 	// Linked : liens ou jonctions (chemins relatifs à la source) par lesquels sont passés
 	// des fichiers envoyés, d'après Counter.Linked.
 	Linked []string
+	// Problems : chemins locaux en échec (« upload failed ») ou ignorés hors exclusions
+	// (« warning: Skipping file », fichier verrouillé ou illisible), sans doublon, au
+	// plus MaxProblems ; ProblemsTotal les compte tous.
+	Problems      []string
+	ProblemsTotal int
 }
+
+// MaxProblems : chemins en échec gardés par job (status.json, éditeur de configuration).
+const MaxProblems = 50
 
 // Counter compte les opérations au fil de la sortie et la recopie dans un io.Writer.
 // Il est sûr pour un usage concurrent (stdout et stderr écrits en parallèle).
@@ -130,8 +138,9 @@ type Counter struct {
 	Excluded func(path string) bool
 	// Linked, appelé pour chaque fichier envoyé, dit s'il est passé par un lien ou une
 	// jonction de la source, et lequel (nil : pas de contrôle).
-	Linked func(local string) (string, bool)
-	linked map[string]bool
+	Linked   func(local string) (string, bool)
+	linked   map[string]bool
+	problems map[string]bool
 }
 
 // NewCounter recopie tout ce qu'il reçoit dans out (le journal du job).
@@ -186,13 +195,43 @@ func (c *Counter) countLine(line string) {
 		}
 	case strings.HasPrefix(l, "delete:"):
 		c.counts.Deleted++
+	case strings.HasPrefix(l, "upload failed:"):
+		c.problem(failedPath(l))
 	case strings.HasPrefix(strings.ToLower(l), "warning: skipping file"):
 		if c.Excluded != nil && c.Excluded(skippedPath(l)) {
 			c.counts.SkippedExcluded++
 		} else {
 			c.counts.Skipped++
+			c.problem(skippedPath(l))
 		}
 	}
+}
+
+// problem retient un chemin en échec (une fois, MaxProblems au plus).
+func (c *Counter) problem(path string) {
+	if path == "" {
+		return
+	}
+	if c.problems == nil {
+		c.problems = map[string]bool{}
+	}
+	if c.problems[path] {
+		return
+	}
+	c.problems[path] = true
+	c.counts.ProblemsTotal++
+	if len(c.counts.Problems) < MaxProblems {
+		c.counts.Problems = append(c.counts.Problems, path)
+	}
+}
+
+// failedPath extrait le chemin local de « upload failed: <chemin> to s3://… <erreur> ».
+func failedPath(l string) string {
+	rest := strings.TrimSpace(l[len("upload failed:"):])
+	if i := strings.Index(rest, " to s3://"); i >= 0 {
+		return rest[:i]
+	}
+	return ""
 }
 
 // uploadedPath extrait le chemin local de « upload: <chemin> to s3://… ».
