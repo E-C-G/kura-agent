@@ -387,7 +387,7 @@ installer la CLI AWS :
    configuration* de l'icône) puis importée dans la console ;
 2. demande les secrets `credential:` absents du coffre ;
 3. lance `validate` sur le nouveau texte, copié dans `C:\ProgramData\Kura\edit` (administrateurs
-   seulement) ;
+   seulement), sans le signal de test au bilan (la modification y est tracée une fois faite) ;
 4. sous le verrou des exécutions (une sauvegarde en cours garde la configuration lue au départ ;
    sans `--wait`, refus), copie l'ancienne version en `config.yaml.<date>.bak` (20 gardées) et
    remplace `config.yaml` ;
