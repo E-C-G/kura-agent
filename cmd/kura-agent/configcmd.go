@@ -482,6 +482,9 @@ func planConfigChange(current, next []byte) []string {
 	if ch.Profile {
 		plan = append(plan, "accès au bucket testé (section profile modifiée)")
 	}
+	for _, w := range confedit.SharedChanges(current, next) {
+		plan = append(plan, "attention : "+w)
+	}
 	return plan
 }
 

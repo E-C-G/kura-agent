@@ -270,3 +270,30 @@ func TestReorderFlags(t *testing.T) {
 		t.Errorf("%s", got)
 	}
 }
+
+func TestPlanWarnsSharedAnchor(t *testing.T) {
+	cur := []byte(`version: 1
+profile:
+  name: poste
+  endpoint: https://s3.eu-west-2.wasabisys.com
+  bucket: poste-eric
+schedule:
+  type: daily
+  time: "12:30"
+jobs:
+  - id: a
+    source: "/a"
+    destination: A
+    exclude: &ex
+      - "*.tmp"
+  - id: b
+    source: "/b"
+    destination: B
+    exclude: *ex
+`)
+	next := []byte(strings.Replace(string(cur), "      - \"*.tmp\"\n", "      - \"*.tmp\"\n      - \"*.log\"\n", 1))
+	plan := strings.Join(planConfigChange(cur, next), " | ")
+	if !strings.Contains(plan, "attention : la liste &ex change pour tous les jobs qui la reprennent (a, b)") {
+		t.Fatalf("%s", plan)
+	}
+}
