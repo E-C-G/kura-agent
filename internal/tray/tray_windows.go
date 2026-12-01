@@ -43,6 +43,7 @@ const (
 	cmdResume
 	cmdOpenLogs
 	cmdOpenConfig
+	cmdEditConfig
 	cmdCheckConfig
 	cmdAbout
 	cmdUpdate
@@ -467,7 +468,12 @@ func (a *app) showMenu() {
 	}
 	sep()
 	add(menu, mfString, cmdOpenLogs, "Ouvrir les journaux")
-	add(menu, mfString, cmdOpenConfig, "Ouvrir la configuration")
+	add(menu, mfString, cmdOpenConfig, "Afficher la configuration")
+	add(menu, mfString, cmdEditConfig, "Modifier la configuration…")
+	if shield := shieldBitmap(); shield != 0 {
+		defer procDeleteObject.Call(shield) // menu déjà refermé quand showMenu rend la main
+		setMenuBitmap(menu, cmdEditConfig, shield)
+	}
 	add(menu, mfString, cmdCheckConfig, "Vérifier la configuration")
 	add(menu, mfString, cmdAbout, "À propos")
 	sep()
@@ -516,7 +522,11 @@ func (a *app) command(cmd int) {
 		}
 		_ = shellExecute(a.hwnd, "open", dir, "", swShow)
 	case cmdOpenConfig:
+		// Lecture seule (l'enregistrement est réservé aux administrateurs) : la
+		// modification passe par l'éditeur.
 		_ = shellExecute(a.hwnd, "open", "notepad.exe", `"`+a.opt.ConfigFile+`"`, swShow)
+	case cmdEditConfig:
+		a.editConfig()
 	case cmdCheckConfig:
 		if _, err := config.Load(a.opt.ConfigFile, config.LoadOptions{}); err != nil {
 			messageBox(a.hwnd, "Kura – configuration", err.Error(), mbOK|mbIconError)
@@ -579,6 +589,33 @@ func (a *app) elevated(args string) {
 		return
 	}
 	procSetTimer.Call(a.hwnd, timerSoon, 3000, 0)
+}
+
+// editConfig lance l'éditeur de configuration, élevé (invite UAC). Toujours
+// l'exécutable installé, sans argument venant de la session : l'éditeur lit lui-même
+// la configuration. Un refus de l'invite ne fait rien.
+func (a *app) editConfig() {
+	exe := installedGUI()
+	if exe == "" {
+		messageBox(a.hwnd, EditTitle, "Kura n'est pas installé dans Program Files : modifier la configuration avec « kura-agent config apply », dans une console d'administration.", mbOK|mbIconWarning)
+		return
+	}
+	if err := shellExecute(a.hwnd, "runas", exe, "config edit", swShow); err != nil {
+		a.log.Info("éditeur de configuration non lancé (invite UAC refusée ?)", "err", err)
+	}
+}
+
+// installedGUI : C:\Program Files\Kura\kura-agentw.exe s'il existe.
+func installedGUI() string {
+	base := os.Getenv("ProgramFiles")
+	if base == "" {
+		base = `C:\Program Files`
+	}
+	p := filepath.Join(base, "Kura", "kura-agentw.exe")
+	if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() {
+		return ""
+	}
+	return p
 }
 
 // --- dialogue avec run -------------------------------------------------------
@@ -647,6 +684,17 @@ func (a *app) onRunMsg(p *ipc.Peer, m ipc.Msg, privileged func() bool) {
 			if !m.OK {
 				a.balloon(Toast{Title: "Mise à jour de Kura non faite", Text: truncate(m.Message, 250), Level: LevelWarning}, paths.LogsDir())
 			}
+		})
+	case ipc.TypeConfigApplied:
+		// Seul l'éditeur, élevé, l'envoie : un processus ordinaire ne peut pas faire
+		// croire à une modification.
+		if !privileged() {
+			a.log.Warn("configuration modifiée annoncée par un processus non administrateur : ignorée")
+			return
+		}
+		a.invoke(func() {
+			a.reload()
+			a.balloon(Toast{Title: "Configuration appliquée", Text: truncate(m.Message, 250), Level: LevelInfo}, "")
 		})
 	case ipc.TypeRestart:
 		// Seul un processus administrateur (self-update élevé) ou SYSTEM peut fermer

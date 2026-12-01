@@ -447,7 +447,9 @@ func runValidate(path string, offline bool, out io.Writer) int {
 	aws, err := resolveAWS(cfg.Profile.AWSCLI)
 	check("AWS CLI", err)
 	if err == nil {
-		ver, err := exec.Command(aws, "--version").CombinedOutput()
+		vc := exec.Command(aws, "--version")
+		hideConsole(vc)
+		ver, err := vc.CombinedOutput()
 		if err == nil {
 			printf("       %s\n", strings.TrimSpace(string(ver)))
 		}
@@ -460,6 +462,7 @@ func runValidate(path string, offline bool, out io.Writer) int {
 			cmd := exec.Command(aws, "s3api", "head-bucket", "--bucket", cfg.Profile.Bucket,
 				"--endpoint-url", cfg.Profile.Endpoint)
 			cmd.Env = append(append(os.Environ(), awscli.Env(cfg.Profile)...), keys...)
+			hideConsole(cmd)
 			res, err := cmd.CombinedOutput()
 			if err != nil {
 				err = fmt.Errorf("%v : %s", err, strings.TrimSpace(string(res)))

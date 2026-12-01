@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"os/exec"
 
 	"github.com/E-C-G/kura-agent/internal/secdir"
 )
@@ -18,3 +19,6 @@ func cmdConfigEdit([]string) int {
 	fmt.Fprintln(os.Stderr, "config edit : éditeur de l'icône, propre à Windows ; ici : modifier une copie puis « sudo kura-agent config apply FICHIER »")
 	return exitApplyFailed
 }
+
+// hideConsole : rien à faire hors Windows.
+func hideConsole(*exec.Cmd) {}

@@ -33,6 +33,8 @@ const (
 	TypeUpdateProgress = "update_progress" // étape en cours : Message
 	TypeUpdateDone     = "update_done"     // fin : OK, Version (installée), Message
 	TypeRestart        = "restart"         // relancer l'icône depuis son exécutable (mis à jour)
+	// éditeur de configuration (élevé) → icône de sa session
+	TypeConfigApplied = "config_applied" // configuration modifiée : Message (bilan)
 
 	// icône → run
 	TypeAnswer      = "answer"       // réponse au préavis : Choice

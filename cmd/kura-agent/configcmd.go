@@ -19,6 +19,7 @@ import (
 	"github.com/E-C-G/kura-agent/internal/paths"
 	"github.com/E-C-G/kura-agent/internal/report"
 	"github.com/E-C-G/kura-agent/internal/setup"
+	"github.com/E-C-G/kura-agent/internal/tray"
 	"github.com/E-C-G/kura-agent/pkg/config"
 )
 
@@ -153,25 +154,16 @@ func (r applyResult) Summary() string {
 }
 
 // invalidConfigError : configuration refusée avant toute écriture, erreurs placées.
-type invalidConfigError struct {
-	Msg      string
-	Problems []config.Problem
-}
-
-func (e *invalidConfigError) Error() string { return e.Msg }
+type invalidConfigError = tray.InvalidError
 
 // ConflictError : config.yaml a changé depuis le début de l'édition.
-type ConflictError struct{ Current []byte }
+type ConflictError = tray.ConflictError
 
-func (e *ConflictError) Error() string {
-	return "la configuration installée a changé depuis l'ouverture de l'éditeur (install, import ou autre édition) : rien n'a été écrasé"
-}
-
-// errValidate : validate a échoué sur le candidat (détail dans le journal de validate).
-var errValidate = errors.New("validate a échoué : configuration installée inchangée")
+// errValidate : validate a échoué sur le candidat (détail dans le rapport de validate).
+var errValidate = tray.ErrApplyValidate
 
 // errBusy : une sauvegarde est en cours et l'attente n'est pas demandée.
-var errBusy = errors.New("une sauvegarde est en cours : réessayer à la fin, ou attendre (--wait)")
+var errBusy = fmt.Errorf("%w : réessayer à la fin, ou attendre (--wait)", tray.ErrApplyBusy)
 
 // applyConfig installe req.Text à la place de config.yaml : vérifications, secrets
 // manquants, validate sur le candidat, puis seulement copie de l'ancienne version,
@@ -455,6 +447,37 @@ func reportConfigChange(cfg *config.Config, summary string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	return report.ConfigChanged(ctx, cfg.Notify.Report, vault(), reportOptions(cfg), summary)
+}
+
+// checkConfigText : vérification continue de l'éditeur, sans rien écrire : lecture,
+// champs (avec le système : comptes, dossiers), secrets en clair.
+func checkConfigText(text []byte) []config.Problem {
+	cfg, err := config.Parse(text, config.LoadOptions{CheckSystem: true, StagingDir: paths.StagingDir()})
+	if err != nil {
+		return config.Problems(text, err)
+	}
+	return confedit.PlainSecrets(text, cfg)
+}
+
+// planConfigChange : ce que l'application fera, montré avec les différences.
+func planConfigChange(current, next []byte) []string {
+	cur, err := config.Parse(next, config.LoadOptions{StagingDir: paths.StagingDir()})
+	if err != nil {
+		return nil
+	}
+	var old *config.Config
+	if len(current) > 0 {
+		old, _ = config.Parse(current, config.LoadOptions{StagingDir: paths.StagingDir()})
+	}
+	plan := []string{"vérification complète (validate) du nouveau texte", "ancienne version gardée (config.yaml.<date>.bak)"}
+	ch := confedit.Compare(old, cur)
+	if ch.Task {
+		plan = append(plan, "planification réenregistrée")
+	}
+	if ch.Profile {
+		plan = append(plan, "accès au bucket testé (section profile modifiée)")
+	}
+	return plan
 }
 
 // installedExe : exécutable lancé par la planification.

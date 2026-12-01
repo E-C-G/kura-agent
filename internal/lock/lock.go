@@ -36,3 +36,7 @@ func AcquireIn(dir string) (Release, error) {
 	}
 	return acquire(filepath.Join(dir, FileName))
 }
+
+// AcquireFile prend un verrou sur le fichier path (même mécanisme que run.lock), par
+// exemple pour n'avoir qu'un éditeur de configuration ouvert à la fois.
+func AcquireFile(path string) (Release, error) { return acquire(path) }
