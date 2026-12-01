@@ -23,9 +23,10 @@ Console d'administration associée : [E-C-G/kura-ctl](https://github.com/E-C-G/k
 | 7 | `self-update` : recherche et vérification de l'attestation GitHub, installation, retour arrière, icône | **fait** |
 | 8 | Préparations avant les jobs : archive zip (lot 1) ; exports de bases (lot 2), chiffrement gpg et age (lot 3) | **fait** |
 | 9 | Volumes Docker (`docker_volume`, Linux) : gel des conteneurs, archive, reprise après un arrêt brutal (lot 1) ; console (lot 2) | lot 1 **fait** |
+| 10 | Modifier la configuration installée : `config apply`, éditeur de l'icône après l'invite UAC (lot 1) ; aides (exclure un fichier en échec, simulation) (lot 2) | lot 1 **fait** |
 
-Commandes disponibles : `run`, `validate`, `status`, `credentials`, `import`, `install`, `uninstall`,
-`suspend`, `tray`, `self-update`, `restore`, `version`.
+Commandes disponibles : `run`, `validate`, `status`, `credentials`, `import`, `install`, `config`,
+`uninstall`, `suspend`, `tray`, `self-update`, `restore`, `version`.
 
 ## Systèmes pris en charge
 
@@ -85,12 +86,13 @@ un vrai Ubuntu, le met en place (compte, timer) puis le purge à chaque commit.
 2. prépare `/var/lib/kura` et `/etc/kura`, et le coffre `/etc/credstore.encrypted` (root) ;
 3. installe la CLI AWS si elle manque (zip signé, voir plus bas), dans un dossier de travail de
    root (`/var/cache/kura-install`) ;
-4. range les secrets du paquet, installe la configuration dans `/etc/kura/config.yaml` (ancienne
-   version gardée en `.bak`) ;
+4. range les secrets du paquet ;
 5. garde l'exécutable s'il est déjà dans `/usr/bin` ou `/usr/local/bin`, sinon le copie dans
    `/usr/local/bin/kura-agent` ;
-6. demande les secrets manquants, lance `validate` et s'arrête là en cas d'échec ;
-7. écrit `kura-sync.service` et `kura-sync.timer`, puis active le timer.
+6. demande les secrets manquants, lance `validate` sur la nouvelle configuration et s'arrête là en
+   cas d'échec (configuration en place inchangée) ;
+7. installe la configuration dans `/etc/kura/config.yaml` (ancienne version gardée en `.bak`) ;
+8. écrit `kura-sync.service` et `kura-sync.timer`, puis active le timer.
 
 Ensuite : `sudo systemctl start kura-sync.service` (une vraie exécution, comme planifiée),
 `kura-agent status`, `systemctl list-timers kura-sync.timer`, `journalctl -u kura-sync.service`.
@@ -233,11 +235,13 @@ remet un kit (exécutables, MSI de la CLI AWS, paquet `.kura` avec configuration
      administrateur (qui en resterait propriétaire et pourrait se rendre l'accès) ou une jonction
      à sa place sont refusés, avec la commande pour les supprimer ; même contrôle pour
      `credentials\` et `awscli\` ;
-   - copie la configuration dans `C:\ProgramData\Kura\config.yaml` et l'exécutable dans
-     `C:\Program Files\Kura\` ;
+   - copie l'exécutable dans `C:\Program Files\Kura\` ;
    - demande les secrets référencés par `credential:` qui manquent au coffre (saisie masquée) ;
-   - lance `validate` (configuration, aws.exe, accès au bucket, bilan) et **s'arrête là** en cas
-     d'échec, sans toucher à la tâche ;
+   - lance `validate` (configuration, aws.exe, accès au bucket, bilan) sur la nouvelle
+     configuration et **s'arrête là** en cas d'échec, sans toucher ni à la configuration en place
+     ni à la tâche ;
+   - copie la configuration dans `C:\ProgramData\Kura\config.yaml` (les 20 dernières versions
+     gardées en `config.yaml.<date>.bak`) ;
    - crée ou remplace la tâche **`\Kura\Sync`** : compte **SYSTEM** (aucun mot de passe ; il lit
      le profil des utilisateurs et arrête Outlook dans leur session), autorisations maximales,
      déclencheur tiré de `schedule`, rattrapage si `run_if_missed`, pas de seconde instance, arrêt
@@ -321,6 +325,37 @@ kura-agent uninstall --purge      :: efface aussi C:\ProgramData\Kura (configura
 
 `uninstall` refuse de s'exécuter pendant une sauvegarde.
 
+### Modifier la configuration installée
+
+Depuis l'icône : **Modifier la configuration…** (voir l'icône, plus bas). En console
+d'administration (Windows, `sudo` sous Linux et macOS) :
+
+```bat
+kura-agent config apply C:\chemin\vers\config.yaml           :: remplace la configuration installée
+kura-agent config apply config.yaml --wait                     :: attend la fin d'une sauvegarde en cours
+kura-agent config apply config.yaml --offline                  :: sans tester le bucket (refusé si profile change)
+kura-agent config apply config.yaml --expect-sha256 EMPREINTE  :: refus si config.yaml a changé entre-temps
+```
+
+`config apply` fait comme `install` pour la seule configuration, sans copier d'exécutable ni
+installer la CLI AWS :
+
+1. refuse, avant toute écriture, une configuration invalide (chaque erreur avec sa ligne et sa
+   colonne), un secret en clair (clé d'accès, URL de ping healthchecks : les mettre dans le coffre
+   et écrire `credential:<nom>`) ou, avec `--expect-sha256`, une configuration installée qui a changé ;
+2. demande les secrets `credential:` absents du coffre ;
+3. lance `validate` sur le nouveau texte, copié dans `C:\ProgramData\Kura\edit` (administrateurs
+   seulement) ;
+4. sous le verrou des exécutions (une sauvegarde en cours garde la configuration lue au départ ;
+   sans `--wait`, refus), copie l'ancienne version en `config.yaml.<date>.bak` (20 gardées) et
+   remplace `config.yaml` ;
+5. réenregistre la planification seulement si `schedule`, `tray.users` ou `tray.allow_run_now`
+   changent ; en cas d'échec, l'ancienne configuration et sa planification sont remises ;
+6. inscrit la modification dans `logs\config-changes.log` (comptes, copie, lignes changées) et,
+   avec healthchecks, envoie la ligne au journal du check (`<url>/log`, état inchangé).
+
+Codes de sortie : 0 appliquée ou inchangée, 2 refusée ou en échec (configuration installée inchangée).
+
 ### Pourquoi SYSTEM
 
 Jusqu'à la v0.4.1, la tâche tournait sous un compte dédié `svc-kura`, administrateur, sans mot de
@@ -349,9 +384,30 @@ n'a aucun droit particulier : si on la quitte, la sauvegarde planifiée continue
 Menu (clic gauche ou droit) : dernière sauvegarde réussie et prochaine exécution ; **Sauvegarder
 maintenant** (lance la tâche `\Kura\Sync`, comptes de `tray.allow_run_now`) ; **Annuler la
 sauvegarde** pendant une exécution (mêmes comptes) ; **Suspendre** 1 h ou jusqu'à demain 08:00, puis
-Reprendre (invite UAC : la suspension s'écrit dans `C:\ProgramData\Kura`) ; ouvrir les journaux ou la
-configuration ; vérifier la configuration ; à propos ; quitter. **Restaurer mes fichiers…** pour tous
-les comptes de `tray.users` (voir ci-dessous).
+Reprendre (invite UAC : la suspension s'écrit dans `C:\ProgramData\Kura`) ; ouvrir les journaux ;
+afficher la configuration (Bloc-notes, lecture seule) ; **Modifier la configuration…** (invite UAC,
+voir ci-dessous) ; vérifier la configuration ; à propos ; quitter. **Restaurer mes fichiers…** pour
+tous les comptes de `tray.users` (voir ci-dessous).
+
+**Modifier la configuration.** L'entrée porte le bouclier UAC ; tous les comptes de `tray.users`
+la voient, l'invite UAC décide (un compte standard saisit des identifiants d'administrateur).
+L'icône lance `C:\Program Files\Kura\kura-agentw.exe config edit`, élevé et sans argument :
+l'éditeur lit lui-même la configuration installée et n'a aucune boîte de fichier.
+
+- texte YAML avec numéros de ligne et coloration ; Entrée reprend l'indentation, Tab insère deux
+  espaces ; Ctrl+F / F3 : rechercher ; Ctrl+S : appliquer ;
+- vérification continue (lecture, champs, comptes et dossiers du poste, secrets en clair) : la
+  première erreur s'affiche avec sa ligne, un clic y mène ;
+- **Appliquer…** montre les lignes ajoutées et retirées et ce qui sera refait, puis applique comme
+  `config apply` : rapport de `validate` en bas de la fenêtre, secrets manquants saisis dans une
+  boîte masquée, attente proposée si une sauvegarde est en cours, application sans tester le bucket
+  proposée si seuls le bucket ou le bilan sont injoignables (et que `profile` ne change pas) ;
+- si la configuration installée a changé pendant l'édition (`install`, `import`, autre édition),
+  les deux versions sont montrées : remplacer par la sienne, recharger l'installée, ou revenir ;
+- **Versions précédentes…** ouvre une copie `.bak` dans l'éditeur, à appliquer comme une modification ;
+- un seul éditeur à la fois ; la fermeture de la session n'écrit rien.
+
+Une fois appliquée, l'icône de la session affiche une notification et relit la configuration.
 
 **Restaurer mes fichiers.** Chaque compte de l'icône restaure ses propres fichiers, sans droits
 d'administrateur, dans une fenêtre :
@@ -1171,8 +1227,11 @@ C:\ProgramData\Kura\
 ├── docker-paused.json       conteneurs gelés par la préparation en cours (Linux, docker_volume)
 ├── credentials\             secrets chiffrés (administrateurs seulement)
 ├── staging\                 préparations (archives) le temps d'une exécution, vidée à la fin
+├── edit\                    éditeur de configuration : verrou, texte vérifié avant installation (administrateurs)
+├── config.yaml.<date>.bak   versions précédentes de la configuration (20 au plus)
 ├── pending\                 bilans webhook en attente de renvoi
 └── logs\
+    ├── config-changes.log   modifications de la configuration (config apply, éditeur de l'icône)
     ├── restore-20261028-111203.log   une restauration, une ligne par fichier
     └── runs\2026-10-24_2230\
         ├── run.log          déroulé de l'exécution
@@ -1198,7 +1257,8 @@ internal/lock/      verrou d'exécution (run.lock)
 internal/state/     status.json, history.jsonl
 internal/report/    bilan vers healthchecks ou webhook
 internal/ipc/       dialogue run ↔ icône : messages JSON, canal nommé par session
-internal/tray/      icône : modèle d'affichage (portable), interface Win32
+internal/tray/      icône : modèle d'affichage (portable), interface Win32, éditeur de configuration
+internal/confedit/  modification de la configuration : différences, secrets en clair, copies .bak, champs changés
 internal/creds/     coffre de secrets (DPAPI sous Windows)
 internal/platform/  fonctions dépendantes du système : ce qui est écrit pour chacun, « non pris en charge »
 internal/systemd/   planification Linux : kura-sync.service et kura-sync.timer, systemctl
