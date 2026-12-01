@@ -399,14 +399,17 @@ func Parse(data []byte, opt LoadOptions) (*Config, error) {
 	dec.KnownFields(true) // un champ inconnu est une faute de frappe, pas une option
 	if err := dec.Decode(&c); err != nil {
 		if errors.Is(err, errEOF) {
-			return nil, errors.New("configuration vide")
+			return nil, &parseError{errors.New("configuration vide"),
+				[]Problem{{Line: 1, Column: 1, Message: "configuration vide"}}}
 		}
-		return nil, fmt.Errorf("configuration illisible : %w", err)
+		return nil, &parseError{fmt.Errorf("configuration illisible : %w", err), readProblems(data, err)}
 	}
 	// Un second document (après « --- ») ne serait ni lu ni vérifié : refusé.
 	var extra yaml.Node
 	if err := dec.Decode(&extra); !errors.Is(err, errEOF) && (err != nil || !emptyDocument(&extra)) {
-		return nil, errors.New("configuration illisible : un seul document YAML attendu (rien après « --- »)")
+		const msg = "un seul document YAML attendu (rien après « --- »)"
+		return nil, &parseError{errors.New("configuration illisible : " + msg),
+			[]Problem{{Line: documentLine(data, 2), Column: 1, Message: msg}}}
 	}
 	c.ApplyDefaults()
 	env := opt.Env
@@ -414,13 +417,13 @@ func Parse(data []byte, opt LoadOptions) (*Config, error) {
 		env = SystemEnv()
 	}
 	if err := c.Expand(env); err != nil {
-		return nil, err
+		return nil, locate(data, err)
 	}
 	if opt.StagingDir != "" {
 		c.ResolveStaging(opt.StagingDir)
 	}
 	if err := c.Validate(ValidateOptions{CheckSystem: opt.CheckSystem, Env: env}); err != nil {
-		return nil, err
+		return nil, locate(data, err)
 	}
 	return &c, nil
 }

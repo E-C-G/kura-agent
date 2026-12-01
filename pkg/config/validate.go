@@ -12,6 +12,9 @@ import (
 type FieldError struct {
 	Field string
 	Msg   string
+	// Line, Column : place du champ dans le texte (à partir de 1), renseignée par
+	// Parse ; 0 quand la configuration n'a pas été lue depuis un texte.
+	Line, Column int
 }
 
 func (e FieldError) Error() string { return e.Field + " : " + e.Msg }
