@@ -180,6 +180,11 @@ type JobStatus struct {
 	Message string  `json:"message,omitempty"`
 	// NextDue : début du prochain jour où un job pas dû le sera (result: not_due).
 	NextDue *time.Time `json:"next_due,omitempty"`
+	// FailedFiles : fichiers en échec ou ignorés (verrouillés, illisibles) au dernier
+	// passage réel, 50 au plus ; FailedTotal les compte tous. L'éditeur de
+	// configuration propose de les exclure.
+	FailedFiles []string `json:"failed_files,omitempty"`
+	FailedTotal int      `json:"failed_total,omitempty"`
 }
 
 // WriteAtomic écrit v en JSON dans path sans jamais laisser un fichier à moitié écrit :

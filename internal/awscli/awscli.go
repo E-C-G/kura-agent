@@ -135,6 +135,11 @@ type Counts struct {
 	Locked []LockedFile
 	// FailedOther : transferts en échec pour une autre raison (refus du bucket, réseau…).
 	FailedOther int
+	// Problems : chemins locaux en échec (« upload failed ») ou ignorés hors exclusions
+	// (« warning: Skipping file », fichier verrouillé ou illisible), sans doublon, au
+	// plus MaxProblems ; ProblemsTotal les compte tous.
+	Problems      []string
+	ProblemsTotal int
 }
 
 // LockedFile est un fichier que la CLI n'a pas pu ouvrir.
@@ -172,6 +177,9 @@ func IsLocalOpenError(msg string) bool {
 	return false
 }
 
+// MaxProblems : chemins en échec gardés par job (status.json, éditeur de configuration).
+const MaxProblems = 50
+
 // Counter compte les opérations au fil de la sortie et la recopie dans un io.Writer.
 // Il est sûr pour un usage concurrent (stdout et stderr écrits en parallèle).
 type Counter struct {
@@ -183,8 +191,9 @@ type Counter struct {
 	Excluded func(path string) bool
 	// Linked, appelé pour chaque fichier envoyé, dit s'il est passé par un lien ou une
 	// jonction de la source, et lequel (nil : pas de contrôle).
-	Linked func(local string) (string, bool)
-	linked map[string]bool
+	Linked   func(local string) (string, bool)
+	linked   map[string]bool
+	problems map[string]bool
 }
 
 // NewCounter recopie tout ce qu'il reçoit dans out (le journal du job).
@@ -248,9 +257,13 @@ func (c *Counter) countLine(line string) {
 			if strings.HasSuffix(strings.ToLower(strings.TrimRight(l, ". ")), "not readable") {
 				c.counts.Locked = append(c.counts.Locked, LockedFile{Path: path, Skipped: true})
 			}
+			c.problem(path)
 		}
 	case strings.HasPrefix(l, "upload failed:"):
 		path, msg := failedUpload(l)
+		if strings.Contains(l, " to s3://") {
+			c.problem(path)
+		}
 		if IsLocalOpenError(msg) {
 			c.counts.Locked = append(c.counts.Locked, LockedFile{Path: path})
 		} else {
@@ -326,6 +339,24 @@ func relPath(source, local string, windows bool) (string, bool) {
 	}
 	rest = strings.TrimPrefix(rest, "/")
 	return rest, rest != ""
+}
+
+// problem retient un chemin en échec (une fois, MaxProblems au plus).
+func (c *Counter) problem(path string) {
+	if path == "" {
+		return
+	}
+	if c.problems == nil {
+		c.problems = map[string]bool{}
+	}
+	if c.problems[path] {
+		return
+	}
+	c.problems[path] = true
+	c.counts.ProblemsTotal++
+	if len(c.counts.Problems) < MaxProblems {
+		c.counts.Problems = append(c.counts.Problems, path)
+	}
 }
 
 // uploadedPath extrait le chemin local de « upload: <chemin> to s3://… ».
