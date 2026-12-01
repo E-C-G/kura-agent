@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -97,16 +98,23 @@ func TestSimulateJobRefusals(t *testing.T) {
 		"préparation":    {text, "arch", "préparation"},
 		"job absent":     {text, "nope", "introuvable"},
 		"texte invalide": {text + "jobs: [\n", "dev-d", "invalide"},
-		"source absente": {strings.ReplaceAll(text, "source: \""+src+"\"", "source: \""+src+"-absent\""), "dev-d", "introuvable"},
 	}
 	for name, c := range cases {
 		if _, err := simulateJob(d, []byte(c.text), c.job, io.Discard); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s : %v", name, err)
 		}
 	}
+	// Source absente (disque démonté) : refus avant aws.
+	if err := os.RemoveAll(src); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := simulateJob(d, []byte(text), "dev-d", io.Discard); err == nil || !strings.Contains(err.Error(), "introuvable") {
+		t.Errorf("source absente : %v", err)
+	}
 	if args != nil {
 		t.Errorf("aws lancé malgré un refus : %v", args)
 	}
+	os.MkdirAll(src, 0o755)
 	fail := fakeSim(staging, "An error occurred (AccessDenied)\n", 255, &args)
 	var out strings.Builder
 	if _, err := simulateJob(fail, []byte(text), "dev-d", &out); err == nil || !strings.Contains(out.String(), "AccessDenied") {
@@ -125,7 +133,7 @@ func TestFailedFiles(t *testing.T) {
 	if err := state.WriteAtomic(status, st); err != nil {
 		t.Fatal(err)
 	}
-	got, at := failedFiles(status, []byte(text), false)
+	got, at := failedFiles(status, []byte(text), runtime.GOOS == "windows")
 	if !at.Equal(when) || len(got) != 2 {
 		t.Fatalf("%+v %v", got, at)
 	}
@@ -135,7 +143,7 @@ func TestFailedFiles(t *testing.T) {
 	if got[1].Pattern != "" || !strings.Contains(got[1].Problem, "absent") {
 		t.Errorf("job disparu : %+v", got[1])
 	}
-	if got, _ := failedFiles(filepath.Join(t.TempDir(), "absent.json"), []byte(text), false); got != nil {
+	if got, _ := failedFiles(filepath.Join(t.TempDir(), "absent.json"), []byte(text), runtime.GOOS == "windows"); got != nil {
 		t.Errorf("sans status.json : %+v", got)
 	}
 }
