@@ -374,12 +374,26 @@ func cmdValidate(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return runner.ExitConfig
 	}
-	return runValidate(*cfgPath, *offline, os.Stdout)
+	mode := validateFull
+	if *offline {
+		mode = validateOffline
+	}
+	return runValidate(*cfgPath, mode, os.Stdout)
 }
 
+// validateMode : ce que validate teste hors de la machine.
+type validateMode int
+
+const (
+	validateFull    validateMode = iota // bucket et bilan (signal de test healthchecks)
+	validateNoPing                      // bucket testé ; bilan : secrets résolus, rien d'envoyé
+	validateOffline                     // ni bucket ni envoi (--offline)
+)
+
 // runValidate vérifie la configuration du fichier path et écrit une ligne OK / ÉCHEC
-// par point dans out. offline : sans accès au bucket ni envoi au bilan.
-func runValidate(path string, offline bool, out io.Writer) int {
+// par point dans out.
+func runValidate(path string, mode validateMode, out io.Writer) int {
+	offline := mode == validateOffline
 	printf := func(format string, a ...any) { fmt.Fprintf(out, format, a...) }
 	ok := true
 	check := func(label string, err error) {
@@ -476,7 +490,7 @@ func runValidate(path string, offline bool, out io.Writer) int {
 	}
 	if r := cfg.Notify.Report; r != nil {
 		label := "bilan : " + r.Type
-		if offline {
+		if mode != validateFull {
 			_, err := report.New(r, vault(), reportOptions(cfg))
 			check(label+" (secrets résolus, pas d'envoi)", err)
 		} else {
