@@ -7,7 +7,7 @@ go 1.27.0
 toolchain go1.27.4
 
 require (
-	filippo.io/age v1.3.2
+	filippo.io/age v1.4.0
 	github.com/aws/aws-sdk-go-v2 v1.48.2
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.116.2
 	github.com/sigstore/sigstore-go v1.4.1
