@@ -349,8 +349,14 @@ func TestSkippedExcludedFilesAreNotAWarning(t *testing.T) {
 	b.aws.behave["DATA"] = func(dry bool, n int) (string, int) {
 		return "warning: Skipping file " + filepath.Join(b.data, "Compta", "verrou.xlsx") + ". File/Directory is not readable.\n", 2
 	}
-	if st := b.run(context.Background(), Options{}); st.ExitCode != ExitWarning {
+	st = b.run(context.Background(), Options{})
+	if st.ExitCode != ExitWarning {
 		t.Fatalf("fichier verrouillé : code %d", st.ExitCode)
+	}
+	// Le fichier est nommé dans status.json : l'éditeur propose de l'exclure.
+	j = b.job(st, "data")
+	if want := filepath.Join(b.data, "Compta", "verrou.xlsx"); len(j.FailedFiles) != 1 || j.FailedFiles[0] != want || j.FailedTotal != 1 {
+		t.Fatalf("fichiers en échec : %q (%d)", j.FailedFiles, j.FailedTotal)
 	}
 }
 

@@ -137,9 +137,9 @@ type applyResult struct {
 // Summary : une ligne de bilan.
 func (r applyResult) Summary() string {
 	if r.Unchanged {
-		return "configuration inchangée : rien à faire"
+		return "Configuration inchangée : rien à faire"
 	}
-	s := fmt.Sprintf("configuration appliquée (+%d −%d lignes", r.Added, r.Removed)
+	s := fmt.Sprintf("Configuration appliquée (+%d −%d lignes", r.Added, r.Removed)
 	if r.Backup != "" {
 		s += " ; ancienne version : " + filepath.Base(r.Backup)
 	}
@@ -240,7 +240,12 @@ func applyConfig(sys system, req applyRequest) (applyResult, error) {
 		return res, err
 	}
 	defer cleanup()
-	if code := sys.validate(candidate, req.Offline, log); code != 0 {
+	// Pas de signal de test au bilan : la modification y est tracée une fois faite.
+	mode := validateNoPing
+	if req.Offline {
+		mode = validateOffline
+	}
+	if code := sys.validate(candidate, mode, log); code != 0 {
 		return res, errValidate
 	}
 
@@ -476,6 +481,9 @@ func planConfigChange(current, next []byte) []string {
 	}
 	if ch.Profile {
 		plan = append(plan, "accès au bucket testé (section profile modifiée)")
+	}
+	for _, w := range confedit.SharedChanges(current, next) {
+		plan = append(plan, "attention : "+w)
 	}
 	return plan
 }

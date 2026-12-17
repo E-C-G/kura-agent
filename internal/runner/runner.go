@@ -979,6 +979,7 @@ func (r *run) job(ctx context.Context, j config.Job, preOK map[string]bool) (js 
 		js.Attempts++
 		js.ExitCode = code
 		js.Uploaded, js.Deleted, js.Skipped = counts.Uploaded, counts.Deleted, counts.Skipped
+		js.FailedFiles, js.FailedTotal = counts.Problems, counts.ProblemsTotal
 		if err != nil {
 			js.Result, js.Message = r.failureOf(ctx, err), err.Error()
 			break

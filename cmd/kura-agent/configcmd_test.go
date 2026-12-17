@@ -64,8 +64,8 @@ func TestApplyAddsExclusion(t *testing.T) {
 	if strings.Contains(got, "task") {
 		t.Errorf("planification refaite sans raison : %v", got)
 	}
-	if !strings.Contains(got, "validate") || f.validated == sys.configFile || f.offline {
-		t.Errorf("validate doit porter sur le candidat, avec le bucket : %v (%s)", got, f.validated)
+	if !strings.Contains(got, "validate") || f.validated == sys.configFile || f.mode != validateNoPing {
+		t.Errorf("validate doit porter sur le candidat, avec le bucket, sans signal de test au bilan : %v (%s, mode %d)", got, f.validated, f.mode)
 	}
 	if _, err := os.Stat(f.validated); !os.IsNotExist(err) {
 		t.Errorf("candidat laissé derrière : %v", err)
@@ -268,5 +268,32 @@ func TestReorderFlags(t *testing.T) {
 	got := strings.Join(reorderFlags([]string{"f.yaml", "--offline", "--expect-sha256", "ab"}), " ")
 	if got != "--offline --expect-sha256 ab f.yaml" {
 		t.Errorf("%s", got)
+	}
+}
+
+func TestPlanWarnsSharedAnchor(t *testing.T) {
+	cur := []byte(`version: 1
+profile:
+  name: poste
+  endpoint: https://s3.eu-west-2.wasabisys.com
+  bucket: poste-eric
+schedule:
+  type: daily
+  time: "12:30"
+jobs:
+  - id: a
+    source: "/a"
+    destination: A
+    exclude: &ex
+      - "*.tmp"
+  - id: b
+    source: "/b"
+    destination: B
+    exclude: *ex
+`)
+	next := []byte(strings.Replace(string(cur), "      - \"*.tmp\"\n", "      - \"*.tmp\"\n      - \"*.log\"\n", 1))
+	plan := strings.Join(planConfigChange(cur, next), " | ")
+	if !strings.Contains(plan, "attention : la liste &ex change pour tous les jobs qui la reprennent (a, b)") {
+		t.Fatalf("%s", plan)
 	}
 }

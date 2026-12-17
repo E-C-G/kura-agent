@@ -42,8 +42,9 @@ type fakeSys struct {
 	password   string
 	validated  string // dernier fichier passé à validate
 	offline    bool   // validate appelé hors ligne
-	taskErr    error  // registerTask échoue
-	busy       int    // acquireLock répond ErrBusy ce nombre de fois
+	mode       validateMode
+	taskErr    error // registerTask échoue
+	busy       int   // acquireLock répond ErrBusy ce nombre de fois
 	audits     []string
 	reports    []string
 }
@@ -64,9 +65,9 @@ func (f *fakeSys) system(dir string) system {
 		legacyAccount:   func(n string) bool { return f.legacy },
 		removeAccount:   func(n string) error { f.calls = append(f.calls, "rmaccount:"+n); return nil },
 		accountSID:      func(n string) (string, error) { return "S-1-5-21-9-9-9-2000", nil },
-		validate: func(c string, offline bool, out io.Writer) int {
+		validate: func(c string, mode validateMode, out io.Writer) int {
 			f.calls = append(f.calls, "validate")
-			f.validated, f.offline = c, offline
+			f.validated, f.offline, f.mode = c, mode == validateOffline, mode
 			if _, err := os.Stat(c); err != nil {
 				f.t.Errorf("validate sur un fichier absent : %v", err)
 			}

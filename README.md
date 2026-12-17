@@ -23,7 +23,7 @@ Console d'administration associée : [E-C-G/kura-ctl](https://github.com/E-C-G/k
 | 7 | `self-update` : recherche et vérification de l'attestation GitHub, installation, retour arrière, icône | **fait** |
 | 8 | Préparations avant les jobs : archive zip (lot 1) ; exports de bases (lot 2), chiffrement gpg et age (lot 3) | **fait** |
 | 9 | Volumes Docker (`docker_volume`, Linux) : gel des conteneurs, archive, reprise après un arrêt brutal (lot 1) ; console (lot 2) | lot 1 **fait** |
-| 10 | Modifier la configuration installée : `config apply`, éditeur de l'icône après l'invite UAC (lot 1) ; aides (exclure un fichier en échec, simulation) (lot 2) | lot 1 **fait** |
+| 10 | Modifier la configuration installée : `config apply`, éditeur de l'icône après l'invite UAC (lot 1) ; aides (exclure un fichier en échec, simulation, listes ancrées partagées) (lot 2) | **fait** |
 
 Commandes disponibles : `run`, `validate`, `status`, `credentials`, `import`, `install`, `config`,
 `uninstall`, `suspend`, `tray`, `self-update`, `restore`, `version`.
@@ -345,7 +345,7 @@ installer la CLI AWS :
    et écrire `credential:<nom>`) ou, avec `--expect-sha256`, une configuration installée qui a changé ;
 2. demande les secrets `credential:` absents du coffre ;
 3. lance `validate` sur le nouveau texte, copié dans `C:\ProgramData\Kura\edit` (administrateurs
-   seulement) ;
+   seulement), sans le signal de test au bilan (la modification y est tracée une fois faite) ;
 4. sous le verrou des exécutions (une sauvegarde en cours garde la configuration lue au départ ;
    sans `--wait`, refus), copie l'ancienne version en `config.yaml.<date>.bak` (20 gardées) et
    remplace `config.yaml` ;
@@ -405,6 +405,15 @@ l'éditeur lit lui-même la configuration installée et n'a aucune boîte de fic
 - si la configuration installée a changé pendant l'édition (`install`, `import`, autre édition),
   les deux versions sont montrées : remplacer par la sienne, recharger l'installée, ou revenir ;
 - **Versions précédentes…** ouvre une copie `.bak` dans l'éditeur, à appliquer comme une modification ;
+- **Exclure un fichier en échec…** liste les fichiers en échec ou ignorés (verrouillés, illisibles)
+  à la dernière sauvegarde (`failed_files` de `status.json`, 50 par job au plus) ; le fichier
+  choisi est ajouté en une ligne à l'`exclude` de son job (chemin relatif à la source, qui
+  n'écarte que lui), à appliquer ensuite ; Ctrl+Z le retire. Si la liste est ancrée
+  (`&dev_exclude`) et reprise par d'autres jobs (`*dev_exclude`), l'éditeur les nomme d'abord ;
+- **Simuler…** lance `aws s3 sync --dryrun` sur le job choisi avec le texte en cours : envois et
+  suppressions prévus, sans rien copier ni supprimer, sans toucher à l'état affiché par l'icône
+  (impossible pour un job qui envoie une préparation) ;
+- avant d'appliquer, une liste ancrée modifiée et reprise par plusieurs jobs est signalée ;
 - un seul éditeur à la fois ; la fermeture de la session n'écrit rien.
 
 Une fois appliquée, l'icône de la session affiche une notification et relit la configuration.
