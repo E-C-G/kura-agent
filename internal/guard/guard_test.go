@@ -100,3 +100,29 @@ func TestEvaluate(t *testing.T) {
 		t.Errorf("sans plafond, seul le minimum de fichiers compte : %+v", d)
 	}
 }
+
+// include : seuls les fichiers retenus comptent, à toutes les profondeurs ; les
+// dossiers ne sont jamais écartés à cause d'include.
+func TestScanWithInclude(t *testing.T) {
+	root := t.TempDir()
+	touch(t, root,
+		"ACME - Alice Martin.pst",
+		"archives/2024/old.PST",
+		"compta/bilan.xlsx",
+		"$RECYCLE.BIN/S-1-5/mail.pst",
+	)
+	c, err := ScanFiltered(root, []string{"*.pst"}, []string{"*$RECYCLE.BIN*"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Files != 2 {
+		t.Errorf("2 fichiers .pst attendus (casse indifférente, corbeille exclue), reçu %d", c.Files)
+	}
+	c, err = ScanFiltered(root, []string{"*.ost"}, nil)
+	if err != nil || c.Files != 0 {
+		t.Errorf("aucun .ost : 0 fichier attendu (le garde-fou bloquera le job), reçu %d, %v", c.Files, err)
+	}
+	if c, _ := ScanFiltered(root, nil, nil); c.Files != 4 {
+		t.Errorf("sans include : tous les fichiers, reçu %d", c.Files)
+	}
+}

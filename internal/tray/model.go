@@ -54,6 +54,9 @@ type View struct {
 	Tooltip  string // 127 caractères au plus (limite de Windows)
 	LastLine string // « Dernière sauvegarde : OK – 24/10 22:47 »
 	NextLine string // « Prochaine : 25/10 22:30 »
+	// JobLines : une ligne par job pas dû à la dernière exécution (every, days),
+	// « Mails archivés : prochaine sauvegarde sam. 19/12 ».
+	JobLines []string
 
 	Running       bool
 	Suspended     bool
@@ -83,6 +86,13 @@ func Compute(in Input) View {
 	v.LastLine = "Dernière sauvegarde : aucune"
 	if st != nil && st.LastSuccess != nil {
 		v.LastLine = "Dernière sauvegarde réussie : " + st.LastSuccess.Local().Format(dateFmt)
+	}
+	if st != nil {
+		for _, j := range st.Jobs {
+			if j.Result == state.ResultNotDue && j.NextDue != nil {
+				v.JobLines = append(v.JobLines, fmt.Sprintf("%s : prochaine sauvegarde %s", jobLabel(j), dayLabel(*j.NextDue)))
+			}
+		}
 	}
 	switch {
 	case v.Suspended:
@@ -195,6 +205,21 @@ func late(in Input) bool {
 	return in.Now.Sub(ref) > lateAfter(in)
 }
 
+var dayNames = [...]string{"dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."}
+
+// dayLabel : « sam. 19/12 ».
+func dayLabel(t time.Time) string {
+	t = t.Local()
+	return dayNames[t.Weekday()] + " " + t.Format("02/01")
+}
+
+func jobLabel(j state.JobStatus) string {
+	if j.Name != "" {
+		return j.Name
+	}
+	return j.ID
+}
+
 func endOf(st *state.Status) time.Time {
 	if st.EndedAt != nil {
 		return st.EndedAt.Local()
@@ -208,7 +233,7 @@ func reason(st *state.Status) string {
 		return firstLine(st.Message)
 	}
 	for _, j := range st.Jobs {
-		if j.Result != state.ResultOK {
+		if j.Result != state.ResultOK && j.Result != state.ResultNotDue {
 			if j.Message != "" {
 				return j.Name + " – " + firstLine(j.Message)
 			}

@@ -64,6 +64,14 @@ jobs:
     destination: "C/alice/Outlook"
     delete: true
     depends_on_pre_task: outlook.exe   # job sauté si Outlook n'a pas pu être fermé
+    # Fréquence propre (facultatif) : un .pst de plusieurs Go repart en entier à chaque
+    # passage et le bucket en garde 90 versions ; une fois par semaine, il n'en reste que 13.
+    # Outlook n'est alors fermé que les soirs où ce job est dû.
+    # exclude: ["*.ost"]               # cache Exchange/IMAP, reconstruit par Outlook
+    # every: 7d                        # au plus une fois tous les 7 jours…
+    # days: [fri]                      # …et seulement le vendredi (compris dans schedule.days)
+    # Filtre positif (facultatif) : seuls ces fichiers sont pris, exclude s'applique ensuite.
+    # include: ["*.pst"]
 
 tray:
   users: [alice, admin]             # comptes qui reçoivent l'icône

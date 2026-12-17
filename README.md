@@ -24,6 +24,7 @@ Console d'administration associée : [E-C-G/kura-ctl](https://github.com/E-C-G/k
 | 8 | Préparations avant les jobs : archive zip (lot 1) ; exports de bases (lot 2), chiffrement gpg et age (lot 3) | **fait** |
 | 9 | Volumes Docker (`docker_volume`, Linux) : gel des conteneurs, archive, reprise après un arrêt brutal (lot 1) ; console (lot 2) | lot 1 **fait** |
 | 10 | Modifier la configuration installée : `config apply`, éditeur de l'icône après l'invite UAC (lot 1) ; aides (exclure un fichier en échec, simulation) (lot 2) | lot 1 **fait** |
+| 11 | Fréquence et filtre par job : `include`, `every`, `days`, résultat `not_due`, `run --all`, retard par job | **fait** |
 
 Commandes disponibles : `run`, `validate`, `status`, `credentials`, `import`, `install`, `config`,
 `uninstall`, `suspend`, `tray`, `self-update`, `restore`, `version`.
@@ -547,6 +548,7 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
 
 ```json
 {
+  "schema_version": 2,
   "event": "run_finished",
   "host": "SRV01",
   "profile": "acme-srv01",
@@ -564,13 +566,23 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
   "jobs": [
     { "id": "data", "result": "ok", "uploaded": 214, "deleted": 3, "exit_code": 0 },
     { "id": "outlook", "result": "warning", "uploaded": 2, "deleted": 0, "skipped": 1, "exit_code": 2,
-      "message": "1 fichier(s) ignoré(s), souvent verrouillés ; voir outlook.log" }
+      "message": "1 fichier(s) ignoré(s), souvent verrouillés ; voir outlook.log" },
+    { "id": "pst", "result": "not_due", "uploaded": 0, "deleted": 0, "exit_code": 0,
+      "message": "pas dû : dernière réussite le 17/10/2026, prochain passage possible le 24/10/2026",
+      "next_due": "2026-10-24T00:00:00+02:00" }
   ]
 }
 ```
 
-- `success` est vrai quand tous les jobs configurés ont tourné sans erreur ; `partial` quand
-  l'exécution a été lancée avec `--job`.
+- `schema_version` (2) augmente à chaque nouvelle valeur ou changement de sens. La version 2 ajoute
+  `result: "not_due"` aux jobs (job à fréquence propre pas dû ce soir, voir
+  [Fréquence et filtre par job](#fréquence-et-filtre-par-job)) et leur `next_due`. Un bilan mis en
+  attente par une version antérieure repart sans `schema_version` (version 1). Un scénario qui
+  alerte sur tout job dont le `result` n'est pas `ok` doit ignorer `not_due` ; `success` et le
+  `result` global n'en tiennent pas compte.
+
+- `success` est vrai quand tous les jobs configurés ont tourné sans erreur (ou n'étaient pas dus
+  et restent à jour) ; `partial` quand l'exécution a été lancée avec `--job`.
 - `locked` (seulement s'il y en a) : fichiers verrouillés tolérés (`locked_files`) pas encore
   sauvegardés.
 - `prepares` (seulement si des préparations ont tourné) : `id`, `type`, `result`, `files`, `size`
@@ -670,7 +682,11 @@ Le format est défini dans `pkg/pack`, importé par la console : un seul code fa
 1. Prend le verrou `run.lock` du dossier de données (une seule exécution à la fois, code 4
    sinon). Seuls l'agent et les administrateurs peuvent ouvrir ce fichier : un utilisateur ne
    peut pas le tenir pour bloquer les sauvegardes.
-2. Les jobs sans `depends_on_pre_task` démarrent tout de suite, en même temps que la pré-tâche ; ceux
+2. Sauf avec `--job` ou `--all`, ne garde que les jobs dus : un job avec `every` ou `days` qui n'est
+   pas dû ce soir ne tourne pas et figure au bilan en `not_due` (voir
+   [Fréquence et filtre par job](#fréquence-et-filtre-par-job)). Les pré-tâches et les préparations
+   ne tournent que pour les jobs lancés.
+   Les jobs sans `depends_on_pre_task` démarrent tout de suite, en même temps que la pré-tâche ; ceux
    qui en dépendent passent après elle (un report d'Outlook ne retarde donc qu'eux).
    Si un job qui en dépend est lancé : cherche `outlook.exe` dans toutes les sessions et, pour chaque
    session, fait afficher le préavis par l'icône puis fermer Outlook proprement (sinon attend le
@@ -706,8 +722,10 @@ Le format est défini dans `pkg/pack`, importé par la console : un seul code fa
    de `retention_days`.
 
 Dans `status.json`, `last_success` n'avance que si **tous** les jobs configurés ont réussi (OK ou
-avertissement) ; un job sauté ou une exécution partielle (`--job`) ne compte pas.
-`job_last_success` donne la dernière réussite de chaque job.
+avertissement), ou n'étaient pas dus et restent à jour ; un job sauté ou une exécution partielle
+(`--job`) ne compte pas. `job_last_success` donne la dernière réussite de chaque job,
+`job_last_result` le résultat de son dernier passage réel et `job_since` la première exécution
+qui l'a vu (point de départ du retard d'un job à fréquence propre qui n'a jamais réussi).
 
 Un job dont la source ne se résout pas sur la machine (`${PROFILE:bob}` d'un compte supprimé, variable
 absente) finit seul en erreur : les autres jobs s'exécutent. `validate` et `install` le signalent.
@@ -775,6 +793,69 @@ toute la passe était à refaire. L'agent lance `aws.exe` avec `AWS_RETRY_MODE=s
 `AWS_MAX_ATTEMPTS=10` : chaque requête est réessayée, avec une pause croissante plafonnée à
 20 s, pendant environ 2 minutes. Au-delà, l'agent relance la commande entière (2 nouvelles
 tentatives à 5 min d'intervalle, voir plus haut).
+
+## Fréquence et filtre par job
+
+Trois clés facultatives d'un job permettent de sauvegarder certains fichiers moins souvent que le
+reste. Cas typique : un .pst d'Outlook de plusieurs Go change chaque jour, `aws s3 sync` le renvoie
+en entier chaque nuit et le bucket en garde 90 versions (Wasabi facture de toute façon chaque
+objet au moins 90 jours). Envoyé une fois par semaine, il n'en reste que 13.
+
+```yaml
+jobs:
+  - id: data
+    source: "E:/"
+    destination: DATA
+    delete: true
+    exclude: ["*.pst", "*$RECYCLE.BIN*"]   # les .pst partent avec le job pst
+
+  - id: pst
+    source: "E:/"
+    destination: PST/E                     # préfixe distinct : chaque --delete reste chez lui
+    delete: true
+    include: ["*.pst"]
+    every: 7d
+    days: [sat, sun]
+    depends_on_pre_task: outlook.exe       # Outlook fermé seulement les soirs où pst est dû
+```
+
+| Clé | Sens |
+| --- | --- |
+| `include` | Seuls les fichiers qui correspondent à un motif sont pris (même syntaxe qu'`exclude`, `*.pst` à toutes les profondeurs, casse ignorée sous Windows) ; `exclude` s'applique ensuite |
+| `every` | Intervalle minimal entre deux passages réussis : `7d`, `30d`, `12h`… Entre 1 h et 90 jours, pas plus court que la planification (24 h en `daily`, 7 jours en `weekly`) |
+| `days` | Jours où le job peut tourner (`mon`…`sun`), compris dans `schedule.days` quand celui-ci est renseigné |
+
+**Quand un job est dû.** La tâche planifiée reste unique : à chaque exécution, un job tourne si le
+jour figure dans `days` (ou s'il n'y en a pas) et si sa dernière réussite est assez ancienne (ou
+s'il n'a jamais réussi). `every` est un **intervalle minimal**, pas un rythme exact : le job peut
+passer plus tard (jour hors `days`, serveur éteint). Un `every` en jours se compte en dates
+locales : réussi samedi 22:47 avec `every: 7d`, le job est dû dès le samedi suivant, même à 22:30.
+Un job en échec, bloqué ou sauté reste dû et retente à la prochaine exécution d'un jour de `days`.
+
+**Lancements manuels.** `run` (tâche planifiée, ou *Sauvegarder maintenant* depuis l'icône) ne
+lance que les jobs dus. `run --job ID` lance le job choisi même s'il n'est pas dû ; `run --all`
+lance tous les jobs. Une réussite ainsi obtenue recale le prochain passage.
+
+**Pas dû, à jour, en retard.** Un job pas dû figure au bilan en `not_due`, avec sa dernière
+réussite et `next_due` (début du prochain jour possible) ; l'icône affiche dans son menu
+« Mails : prochaine sauvegarde sam. 24/10 ». Il ne change ni le code de sortie ni la réussite
+globale tant qu'il est **à jour**. Il ne l'est plus, et l'exécution finit en avertissement sans
+faire avancer `last_success` (donc retard de l'icône et échec healthchecks), quand :
+- son dernier passage réel a échoué (erreur, garde-fou, sauté) ;
+- ou il n'a pas réussi depuis 2 × `every` (8 jours pour `days` seul), compté depuis sa dernière
+  réussite, ou depuis `job_since` s'il n'a jamais réussi. Cas couvert : `days: [sat, sun]` sur un
+  serveur éteint chaque week-end, rattrapé le lundi, qui sinon ne tournerait jamais sans alerte.
+
+**Filtre et garde-fou.** Avec `include`, l'agent passe à `aws` `--exclude "*"`, puis un `--include`
+par motif, puis les `--exclude` du job, puis ceux des liens et jonctions relevés dans la source,
+toujours en dernier : aucun `--include` ne réintroduit un lien. `--delete` ne touche que les
+fichiers du préfixe qui passent ces filtres. Le garde-fou compte les seuls fichiers retenus : un
+job `include: ["*.pst"]` qui ne trouve aucun .pst est bloqué (au moins 1 fichier) et le bucket
+n'est pas vidé. Deux jobs sur la même source doivent avoir des préfixes distincts (refusé sinon) ;
+`validate` signale aussi les fichiers qui partiraient deux fois (un job avec `include`, l'autre
+sans `exclude` de ces motifs). `include` ne s'emploie ni sur une source `${STAGING:<id>}` ni dans
+`prepare` ; ces trois clés sont refusées par un agent plus ancien (mettre à jour l'agent avant la
+configuration).
 
 ## Préparations : archive zip, export de bases, volumes Docker et chiffrement avant les jobs
 
@@ -1264,12 +1345,15 @@ jobs, clé absente · 4 refusé (droits, options, destination, confirmation, esp
 | Code | Signification |
 | --- | --- |
 | 0 | Tous les jobs OK |
-| 1 | Avertissement (fichiers ignorés car verrouillés, job sauté car Outlook ouvert, fichier verrouillé toléré sans copie ou en retard) |
+| 1 | Avertissement (fichiers ignorés car verrouillés, job sauté car Outlook ouvert, fichier verrouillé toléré sans copie ou en retard, job pas dû mais pas à jour) |
 | 2 | Au moins un job en erreur |
 | 3 | Configuration invalide ou AWS CLI introuvable |
 | 4 | Une exécution est déjà en cours |
 | 5 | Au moins un job bloqué par le garde-fou |
 | 6 | Annulée |
+
+Un job pas dû (`not_due`) ne change pas le code de sortie, sauf s'il n'est pas à jour (dernier
+passage en échec, ou en retard) : l'exécution finit alors en avertissement (code 1).
 
 Un fichier que la CLI signale (« Skipping file … ») alors qu'une exclusion du job l'écarte de
 toute façon ne compte pas : la CLI vérifie l'existence des fichiers avant d'appliquer
@@ -1311,7 +1395,7 @@ C:\ProgramData\Kura\
 cmd/kura-agent/     ligne de commande (kura-agent.exe, et kura-agentw.exe compilé avec -H=windowsgui)
 pkg/config/         format de configuration (importé par kura-ctl)
 pkg/pack/           paquet .kura chiffré remis par kura-ctl (scellé par kura-ctl, ouvert par import et install)
-internal/runner/    orchestration d'une exécution, codes de sortie
+internal/runner/    orchestration d'une exécution, jobs dus ou non (every, days), codes de sortie
 internal/awscli/    commandes aws s3 sync, lecture de leur sortie
 internal/guard/     comptage des sources, seuils du garde-fou
 internal/procs/     recherche et arrêt de processus toutes sessions
