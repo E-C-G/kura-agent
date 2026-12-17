@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/E-C-G/kura-agent/internal/confedit"
+	"github.com/E-C-G/kura-agent/pkg/config"
 )
 
 // installed prépare un poste installé : config.yaml en place, secrets dans le coffre.
@@ -45,6 +46,29 @@ func backups(t *testing.T, cfg string) []confedit.Backup {
 		t.Fatal(err)
 	}
 	return bs
+}
+
+// Empreinte calculée par la console sur une copie collée depuis le Bloc-notes (CRLF) :
+// acceptée ; une configuration modifiée depuis reste refusée.
+func TestApplyExpectTextSHA(t *testing.T) {
+	_, sys, cur := installed(t)
+	pasted := strings.ReplaceAll(cur, "\n", "\r\n")
+	next := cur + "# modif\n"
+	if _, err := applyConfig(sys, applyRequest{Text: []byte(next), ExpectedSHA: config.TextSHA256([]byte(pasted)), By: "eric", Source: "la console"}); err != nil {
+		t.Fatalf("empreinte du texte refusée : %v", err)
+	}
+	if mustRead(t, sys.configFile) != next {
+		t.Fatal("configuration non remplacée")
+	}
+	// La configuration installée est maintenant next : l'empreinte de cur ne vaut plus.
+	_, err := applyConfig(sys, applyRequest{Text: []byte(next + "# encore\n"), ExpectedSHA: config.TextSHA256([]byte(pasted)), By: "eric", Source: "la console"})
+	var ce *ConflictError
+	if !errors.As(err, &ce) {
+		t.Fatalf("conflit attendu, obtenu %v", err)
+	}
+	if mustRead(t, sys.configFile) != next {
+		t.Fatal("configuration écrasée malgré le conflit")
+	}
 }
 
 func TestApplyAddsExclusion(t *testing.T) {
