@@ -41,9 +41,30 @@ jobs:
               sys.exit("::error::racine de GitHub introuvable dans gh attestation trusted-root")
           embedded = json.load(open(sys.argv[2]))
           if gh[0] != embedded:
+              # Racine à jour, mise en forme comme la copie embarquée : artefact du workflow
+              # (github_trusted_root.json), à copier tel quel dans internal/selfupdate/.
+              with open(sys.argv[2], "w") as f:
+                  json.dump(gh[0], f, indent=1)
+                  f.write("\n")
               print("::error title=Racine de confiance périmée::GitHub a changé sa racine de confiance. "
-                    "Remplacer internal/selfupdate/github_trusted_root.json par la sortie de "
-                    "'gh attestation trusted-root' (ligne de fulcio.githubapp.com) et publier une version de l'agent.")
+                    "Remplacer internal/selfupdate/github_trusted_root.json par l'artefact github-trusted-root "
+                    "de ce workflow et publier une version de l'agent : les agents installés refusent "
+                    "toute release signée par la nouvelle autorité.")
               sys.exit(1)
           print("racine embarquée à jour :", len(embedded["certificateAuthorities"]), "autorités")
           PY
+
+      - name: Racine à jour (artefact)
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: github-trusted-root
+          path: internal/selfupdate/github_trusted_root.json
+          if-no-files-found: ignore
+
+      - name: Racine à jour (journal)
+        if: failure()
+        run: |
+          echo "--- racine GitHub (base64) ---"
+          base64 -w0 internal/selfupdate/github_trusted_root.json; echo
+          echo "--- fin ---"
