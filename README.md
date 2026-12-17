@@ -342,7 +342,11 @@ installer la CLI AWS :
 
 1. refuse, avant toute écriture, une configuration invalide (chaque erreur avec sa ligne et sa
    colonne), un secret en clair (clé d'accès, URL de ping healthchecks : les mettre dans le coffre
-   et écrire `credential:<nom>`) ou, avec `--expect-sha256`, une configuration installée qui a changé ;
+   et écrire `credential:<nom>`) ou, avec `--expect-sha256`, une configuration installée qui a changé.
+   L'empreinte attendue est celle du fichier ou celle de son texte aux fins de ligne près
+   (`config.TextSHA256` : marque UTF-8 en tête, CRLF ou LF et retours à la ligne finaux ignorés),
+   que donne la console kura-ctl pour une configuration copiée depuis le poste (*Afficher la
+   configuration* de l'icône) puis importée dans la console ;
 2. demande les secrets `credential:` absents du coffre ;
 3. lance `validate` sur le nouveau texte, copié dans `C:\ProgramData\Kura\edit` (administrateurs
    seulement) ;
