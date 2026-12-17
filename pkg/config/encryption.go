@@ -98,9 +98,10 @@ func (c *Config) EncrypterOf(id string) (Prepare, bool) {
 }
 
 // Warnings : ce qui n'empêche pas de sauvegarder mais mérite d'être lu (validate,
-// install) : clés de la section encryption qu'aucune préparation n'utilise.
+// install) : clés de la section encryption qu'aucune préparation n'utilise, fichiers
+// envoyés deux fois par deux jobs sur la même source (include).
 func (c *Config) Warnings() []string {
-	var out []string
+	out := c.frequencyWarnings()
 	for _, t := range []struct {
 		typ, field string
 		keys       []Recipient

@@ -273,3 +273,42 @@ func TestHourlyTriggers(t *testing.T) {
 		t.Errorf("24 déclenchements par jour attendus, reçu %d", len(got))
 	}
 }
+
+// Job à fréquence propre (every: 7d) : les soirs où il n'est pas dû, il n'est ni compté
+// dans ses statistiques, ni manqué, ni cité comme échec.
+func TestNotDueJobIsNeitherCountedNorMissed(t *testing.T) {
+	runs := month30()
+	for i := range runs {
+		if runs[i].DryRun || runs[i].Partial || runs[i].StartedAt.Weekday() == time.Sunday {
+			continue
+		}
+		o := &runs[i].Jobs[1]
+		*o = state.JobStatus{ID: "outlook", Name: "Outlook", Result: state.ResultNotDue,
+			Message: "pas dû : prochain passage possible dimanche"}
+	}
+	opt := baseOptions()
+	opt.Job = "outlook"
+	rep := Compute(runs, 0, opt)
+	s := rep.Summary
+	// Le 07/12 (poste éteint) reste manqué : rien ne dit qu'outlook n'y était pas dû.
+	if s.Planned == nil || *s.Planned != 5 || len(s.Missed) != 1 || s.Executed != 4 || s.Error != 0 {
+		t.Errorf("--job outlook : %+v", s)
+	}
+	if len(rep.Jobs) != 1 || rep.Jobs[0].Runs != 4 || rep.Jobs[0].Error != 0 {
+		t.Errorf("statistiques du job : %+v", rep.Jobs)
+	}
+	opt = baseOptions()
+	opt.Failures, opt.Runs = true, -1
+	rep = Compute(runs, 0, opt)
+	for _, r := range rep.Runs {
+		if r.Result == state.ResultNotDue {
+			t.Errorf("--failures cite un job pas dû : %+v", r)
+		}
+	}
+	all := Compute(runs, 0, baseOptions())
+	for _, j := range all.Jobs {
+		if j.ID == "outlook" && (j.Error != 0 || j.Runs > 5) {
+			t.Errorf("outlook pas dû compté : %+v", j)
+		}
+	}
+}

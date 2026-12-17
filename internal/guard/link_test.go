@@ -80,3 +80,22 @@ func TestScanFindsLinks(t *testing.T) {
 		t.Fatalf("%q", p)
 	}
 }
+
+// Un lien vers un dossier qui contient des .pst reste relevé (donc exclu) malgré include.
+func TestLinksStillExcludedWithInclude(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src")
+	other := filepath.Join(dir, "autre-profil")
+	for _, p := range []string{filepath.Join(src, "mail.pst"), filepath.Join(other, "secret.pst")} {
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte("x"), 0o644)
+	}
+	mkLink(t, other, filepath.Join(src, "lien"))
+	c, err := ScanFiltered(src, []string{"*.pst"}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Files != 1 || len(c.Links) != 1 || c.Links[0] != "lien" {
+		t.Fatalf("1 fichier et le lien relevé attendus, reçu %+v", c)
+	}
+}

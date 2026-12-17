@@ -11,7 +11,8 @@ import (
 
 // Weakenings liste ce qu'une nouvelle configuration retire de la protection
 // (EVO-31) : bilan retiré ou changé, job retiré ou source changée, exclusions
-// ajoutées, delete posé, garde-fou relâché, planification moins fréquente,
+// ajoutées, delete posé, garde-fou relâché, filtre include, every ou days
+// restreints, planification moins fréquente,
 // préparation retirée, test de restauration retiré. Vide : rien d'affaibli (ou
 // ancienne configuration inconnue).
 func Weakenings(old, cur *config.Config) []string {
@@ -50,6 +51,26 @@ func Weakenings(old, cur *config.Config) []string {
 		if g := guardLoosened(o.Guard, n.Guard); g != "" {
 			add("garde-fou du job %s relâché (%s)", o.ID, g)
 		}
+		// Fréquence et filtre par job (EVO-01) : un filtre include posé ou élargi à moins
+		// de fichiers, un intervalle every plus long, moins de jours permis.
+		switch {
+		case len(o.Include) == 0 && len(n.Include) > 0:
+			add("filtre include posé sur le job %s (%s)", o.ID, strings.Join(n.Include, ", "))
+		case len(o.Include) > 0 && len(n.Include) > 0:
+			if gone := newItems(n.Include, o.Include); len(gone) > 0 {
+				add("motifs include retirés du job %s (%s)", o.ID, strings.Join(gone, ", "))
+			}
+		}
+		if n.Every.Duration > o.Every.Duration {
+			from := "chaque exécution"
+			if o.Every.Duration > 0 {
+				from = shortDur(o.Every.Duration)
+			}
+			add("job %s moins fréquent (every : %s → %s)", o.ID, from, shortDur(n.Every.Duration))
+		}
+		if gone := fewerDays(o.Days, n.Days); len(gone) > 0 {
+			add("job %s privé de jours (%s)", o.ID, strings.Join(gone, ", "))
+		}
 	}
 
 	if a, b := runsIn(old.Schedule), runsIn(cur.Schedule); b < a {
@@ -86,6 +107,28 @@ func ReportChanged(old, cur *config.Config) bool {
 }
 
 // newItems : éléments de b absents de a.
+// shortDur : 7d, 12h ou 90m, comme dans la configuration.
+func shortDur(d time.Duration) string {
+	switch {
+	case d%(24*time.Hour) == 0:
+		return fmt.Sprintf("%dd", d/(24*time.Hour))
+	case d%time.Hour == 0:
+		return fmt.Sprintf("%dh", d/time.Hour)
+	}
+	return d.String()
+}
+
+// fewerDays : jours permis par old et plus par cur (une liste vide permet tous les jours).
+func fewerDays(old, cur []string) []string {
+	if len(cur) == 0 {
+		return nil
+	}
+	if len(old) == 0 {
+		old = []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
+	}
+	return newItems(cur, old)
+}
+
 func newItems(a, b []string) []string {
 	seen := map[string]bool{}
 	for _, s := range a {

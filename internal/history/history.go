@@ -185,9 +185,12 @@ type RunEntry struct {
 
 // entry : une exécution réelle vue par le filtre.
 type entry struct {
-	st       *state.Status
-	partial  bool
-	result   string
+	st      *state.Status
+	partial bool
+	result  string
+	// notDue : le job filtré (--job) n'était pas dû à cette exécution (every, days) :
+	// ni manquée ni comptée, seulement listée.
+	notDue   bool
 	duration *float64
 	message  string
 }
@@ -238,6 +241,7 @@ func Compute(runs []state.Status, unreadable int, opt Options) Report {
 			}
 			e.result, e.message = j.Result, j.Message
 			e.duration = positive(j.DurationS)
+			e.notDue = j.Result == state.ResultNotDue
 		case opt.Prepare != "":
 			p := findPrepare(st, opt.Prepare)
 			if p == nil {
@@ -295,6 +299,13 @@ func summarize(counted []entry, opt Options, from, now time.Time) Summary {
 	}
 	succeeded := 0
 	if opt.Schedule == nil {
+		var ran []entry
+		for _, e := range counted {
+			if !e.notDue {
+				ran = append(ran, e)
+			}
+		}
+		counted = ran
 		for _, e := range counted {
 			tally(e)
 			if e.success() {
@@ -325,6 +336,9 @@ func summarize(counted []entry, opt Options, from, now time.Time) Summary {
 			if slot.contains(counted[k].st.StartedAt) {
 				last = &counted[k]
 			}
+		}
+		if last != nil && last.notDue {
+			continue // job à fréquence propre pas dû : ni prévu ni manqué
 		}
 		if last == nil && suspended(t, opt.Suspensions) {
 			s.Suspended++
@@ -489,6 +503,9 @@ func jobStats(real []entry, only string, days float64) []JobStats {
 			}
 			js := &out[k]
 			js.Name = j.Name
+			if j.Result == state.ResultNotDue {
+				continue // pas dû : le job n'a pas tourné
+			}
 			js.Runs++
 			switch j.Result {
 			case state.ResultOK:
@@ -578,7 +595,7 @@ func runList(real []entry, opt Options) []RunEntry {
 			break
 		}
 		e := real[i]
-		if opt.Failures && (e.result == state.ResultOK || e.result == "") {
+		if opt.Failures && (e.result == state.ResultOK || e.result == state.ResultNotDue || e.result == "") {
 			continue
 		}
 		r := RunEntry{RunID: e.st.RunID, StartedAt: e.st.StartedAt, EndedAt: e.st.EndedAt, Result: e.result,
@@ -637,7 +654,7 @@ func runMessage(st *state.Status) string {
 		}
 	}
 	for _, j := range st.Jobs {
-		if j.Result != state.ResultOK && j.Message != "" {
+		if j.Result != state.ResultOK && j.Result != state.ResultNotDue && j.Message != "" {
 			return j.ID + " : " + j.Message
 		}
 	}

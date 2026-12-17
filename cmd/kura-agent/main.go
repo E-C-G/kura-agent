@@ -50,7 +50,7 @@ var (
 const usage = `kura-agent — sauvegarde planifiée vers Wasabi
 
 Usage :
-  kura-agent run      [--config FICHIER] [--job ID]... [--dry-run] [--force-deletes --job ID] [--quiet] [--scheduled [--catch-up]]
+  kura-agent run      [--config FICHIER] [--job ID]... [--all] [--dry-run] [--force-deletes --job ID] [--quiet] [--scheduled [--catch-up]]
   kura-agent validate [--config FICHIER] [--offline]
   kura-agent status   [--json]
   kura-agent history  [--days N | --since AAAA-MM-JJ] [--job ID | --prepare ID] [--failures] [--runs N|all] [--json]
@@ -189,6 +189,7 @@ func cmdRun(args []string) int {
 	cfgPath := fs.String("config", paths.ConfigFile(), "fichier de configuration")
 	var jobs multiFlag
 	fs.Var(&jobs, "job", "n'exécuter que ce job (répétable, ou liste séparée par des virgules)")
+	all := fs.Bool("all", false, "lancer tous les jobs, y compris ceux qui ne sont pas dus (every, days)")
 	dryRun := fs.Bool("dry-run", false, "simulation : rien n'est copié ni supprimé, Outlook n'est pas fermé")
 	force := fs.Bool("force-deletes", false, "lever les plafonds de suppressions du garde-fou (avec --job)")
 	quiet := fs.Bool("quiet", false, "ne pas recopier le journal à l'écran")
@@ -217,6 +218,10 @@ func cmdRun(args []string) int {
 		time.Sleep(catchUpDelay)
 	}
 
+	if *all && len(jobs) > 0 {
+		fmt.Fprintln(os.Stderr, "--all et --job s'excluent : --job lance déjà le job choisi, qu'il soit dû ou non")
+		return runner.ExitConfig
+	}
 	if *force && len(jobs) != 1 {
 		fmt.Fprintln(os.Stderr, "--force-deletes exige un seul --job : on ne lève le garde-fou que pour le job vérifié")
 		return runner.ExitConfig
@@ -325,7 +330,7 @@ func cmdRun(args []string) int {
 	}
 	// Système de la machine, pour le bilan : une valeur illisible est omise.
 	awsLine, _ := awsinstall.Version(aws)
-	st, err := runner.Run(ctx, cfg, runner.Options{JobIDs: jobs, DryRun: *dryRun, ForceDeletes: *force, Warnings: warnings}, runner.Deps{
+	st, err := runner.Run(ctx, cfg, runner.Options{JobIDs: jobs, All: *all, DryRun: *dryRun, ForceDeletes: *force, Warnings: warnings}, runner.Deps{
 		Exec:        execx.System{},
 		Procs:       procs.System(),
 		AWSCLI:      aws,
@@ -715,6 +720,7 @@ func printDockerPaused(w io.Writer, file string) {
 var resultLabel = map[string]string{
 	state.ResultOK: "OK", state.ResultWarning: "avertissement", state.ResultError: "erreur",
 	state.ResultGuard: "bloqué par le garde-fou", state.ResultCancelled: "annulé", state.ResultSkipped: "sauté",
+	state.ResultNotDue: "pas dû",
 }
 
 func label(r string) string {
@@ -808,6 +814,10 @@ func printSummary(w io.Writer, st *state.Status) {
 		fmt.Fprintln(w)
 	}
 	for _, j := range st.Jobs {
+		if j.Result == state.ResultNotDue {
+			fmt.Fprintf(w, "  job %-10s %-24s %s\n", j.ID, label(j.Result), strings.TrimPrefix(j.Message, "pas dû : "))
+			continue
+		}
 		fmt.Fprintf(w, "  job %-10s %-24s envois %d · suppressions %d · %.0f s", j.ID, label(j.Result), j.Uploaded, j.Deleted, j.DurationS)
 		if j.Attempts > 1 {
 			fmt.Fprintf(w, " · %d tentatives", j.Attempts)

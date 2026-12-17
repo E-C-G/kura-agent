@@ -32,8 +32,20 @@ func CountFiles(root string, excludes []string) (Census, error) { return Scan(ro
 
 // Scan parcourt la source sans suivre aucun lien : fichiers comptés (garde-fou) et liens
 // ou jonctions relevés (Census.Links).
-func Scan(root string, excludes []string) (Census, error) {
+func Scan(root string, excludes []string) (Census, error) { return ScanFiltered(root, nil, excludes) }
+
+// ScanFiltered fait comme Scan pour un job avec include : seuls les fichiers qui
+// correspondent à un motif include (et à aucun exclude) sont comptés, comme aws s3 sync
+// ne prend qu'eux. Les dossiers ne sont jamais écartés à cause d'include (un .pst peut
+// être à n'importe quelle profondeur), et les liens sont relevés partout, qu'ils
+// correspondent à include ou non : un lien n'est jamais suivi.
+func ScanFiltered(root string, includes, excludes []string) (Census, error) {
 	var c Census
+	included := func(string) bool { return true }
+	if len(includes) > 0 {
+		inc := Excluder(includes)
+		included = func(rel string) bool { return inc(rel, false) }
+	}
 	st, err := os.Stat(root)
 	if err != nil {
 		return c, fmt.Errorf("source inaccessible : %w", err)
@@ -77,7 +89,7 @@ func Scan(root string, excludes []string) (Census, error) {
 				return nil // jamais compté ni parcouru
 			}
 		}
-		if !d.IsDir() { // fichiers, fichiers de substitution cloud…
+		if !d.IsDir() && included(rel) { // fichiers, fichiers de substitution cloud…
 			c.Files++
 		}
 		return nil

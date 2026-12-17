@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -328,5 +329,43 @@ func TestResolvedURLMustBeHTTPS(t *testing.T) {
 	_, err := New(&config.Report{Type: config.ReportHealthchecks, URL: "credential:hc-url"}, store, Options{})
 	if err == nil || !strings.Contains(err.Error(), "https") || strings.Contains(err.Error(), "hc-ping.example") {
 		t.Fatalf("URL http du coffre : %v", err)
+	}
+}
+
+// Jobs pas dus : ligne « pas dû » dans le résumé, not_due et next_due dans le webhook,
+// schema 3 ; un bilan mis en attente par une version antérieure repart tel quel.
+func TestSummaryAndWebhookNotDue(t *testing.T) {
+	st := status(state.ResultOK, true)
+	next := time.Date(2027, 1, 16, 0, 0, 0, 0, time.UTC)
+	st.Jobs = append(st.Jobs, state.JobStatus{ID: "outlook", Result: state.ResultNotDue, NextDue: &next,
+		Message: "pas dû : dernière réussite le 09/01/2027, prochain passage possible le 16/01/2027"})
+	sum := Summary(st)
+	if !strings.Contains(sum, "job outlook : pas dû : dernière réussite le 09/01/2027") || strings.Contains(sum, "outlook : not_due, 0 envoi") {
+		t.Errorf("résumé inattendu :\n%s", sum)
+	}
+
+	s := newServer(t, nil)
+	pending := t.TempDir()
+	// Bilan d'une version antérieure, sans schema.
+	old := `{"event":"run_finished","run_id":"2027-01-14_2230","result":"ok","success":true,"jobs":[]}`
+	if err := os.WriteFile(filepath.Join(pending, "2027-01-14_2230.json"), []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := New(&config.Report{Type: config.ReportWebhook, URL: s.URL + "/kura"}, creds.Store{}, opts(s, pending))
+	if err := r.Finish(context.Background(), st, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.hits) != 2 || strings.Contains(s.hits[0].body, `"schema"`) {
+		t.Fatalf("le bilan en attente doit repartir sans schema : %v", s.hits)
+	}
+	var p Payload
+	if err := json.Unmarshal([]byte(s.hits[1].body), &p); err != nil {
+		t.Fatal(err)
+	}
+	if p.Schema != 3 {
+		t.Errorf("schema 3 attendu : %s", s.hits[1].body)
+	}
+	if len(p.Jobs) != 2 || p.Jobs[1].Result != state.ResultNotDue || p.Jobs[1].NextDue == nil || !p.Jobs[1].NextDue.Equal(next) || !p.Success {
+		t.Errorf("job pas dû mal transmis : %+v", p)
 	}
 }

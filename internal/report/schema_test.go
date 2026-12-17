@@ -35,10 +35,13 @@ func fullStatus() state.Status {
 		{ID: "volumes", Type: "docker_volume", Result: state.ResultOK, Files: 2, Size: 7340032, DurationS: 198.6,
 			PauseS: 12.4, Paused: []string{"app-db-1"}, Volumes: []state.VolumeStatus{{Name: "app_pgdata", Size: 7340032, Entries: 1532}}},
 	}
+	due := time.Date(2027, 1, 16, 0, 0, 0, 0, time.Local)
 	st.Jobs = []state.JobStatus{
 		{ID: "data", Name: "Données", Result: state.ResultOK, Uploaded: 214, Deleted: 3, Attempts: 1, DurationS: 612.3, GuardS: 38.1},
 		{ID: "outlook", Name: "Outlook", Result: state.ResultWarning, Uploaded: 2, Skipped: 1, Locked: 1, ExitCode: 2,
 			Attempts: 3, DurationS: 165.9, Message: "1 fichier(s) ignoré(s)"},
+		{ID: "pst", Name: "PST", Result: state.ResultNotDue, NextDue: &due,
+			Message: "pas dû : dernière réussite le 09/01/2027, prochain passage possible le 16/01/2027"},
 	}
 	boot := time.Date(2027, 1, 10, 7, 41, 0, 0, time.Local)
 	st.Machine = &state.Machine{OS: "windows", OSName: "Windows Server 2022 Standard", OSBuild: "20348.2849",
@@ -115,8 +118,8 @@ func TestWebhookMatchesReadmeReference(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &got); err != nil {
 		t.Fatal(err)
 	}
-	if got["schema"] != float64(2) {
-		t.Errorf("schema 2 attendu : %v", got["schema"])
+	if got["schema"] != float64(Schema) {
+		t.Errorf("schema %d attendu : %v", Schema, got["schema"])
 	}
 	want, have := map[string]string{}, map[string]string{}
 	shape("", readmeRunFinished(t), want)
@@ -220,13 +223,13 @@ func TestPendingVersion1IsResentAsIs(t *testing.T) {
 	if s.hits[0].body != want {
 		t.Errorf("bilan de version 1 modifié :\n%s\nattendu :\n%s", s.hits[0].body, want)
 	}
-	if !strings.Contains(s.hits[1].body, `"schema":2`) {
-		t.Errorf("le nouveau bilan est de version 2 : %s", s.hits[1].body)
+	if !strings.Contains(s.hits[1].body, `"schema":3`) {
+		t.Errorf("le nouveau bilan est de version 3 : %s", s.hits[1].body)
 	}
 }
 
-// Un bilan de version 2 mis en attente garde ses nouveaux champs au renvoi.
-func TestPendingVersion2KeepsItsFields(t *testing.T) {
+// Un bilan de la version courante mis en attente garde ses nouveaux champs au renvoi.
+func TestPendingCurrentVersionKeepsItsFields(t *testing.T) {
 	var down atomic.Bool
 	down.Store(true)
 	s := newServer(t, func(int) int {
@@ -244,8 +247,9 @@ func TestPendingVersion2KeepsItsFields(t *testing.T) {
 	s.hits = nil
 	r.Finish(context.Background(), fullStatus(), true)
 	if len(s.hits) != 2 || !strings.Contains(s.hits[0].body, `"2027-01-14_2230"`) ||
-		!strings.Contains(s.hits[0].body, `"schema":2`) || !strings.Contains(s.hits[0].body, `"guard_s":38.1`) {
-		t.Fatalf("renvoi du bilan de version 2 : %+v", s.hits)
+		!strings.Contains(s.hits[0].body, `"schema":3`) || !strings.Contains(s.hits[0].body, `"guard_s":38.1`) ||
+		!strings.Contains(s.hits[0].body, `"next_due":`) {
+		t.Fatalf("renvoi du bilan de version 3 : %+v", s.hits)
 	}
 }
 
