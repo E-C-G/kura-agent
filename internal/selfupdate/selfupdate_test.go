@@ -71,6 +71,20 @@ func TestVerifyReleaseBundle(t *testing.T) {
 	}
 }
 
+// Attestation réelle de la v0.21.0, horodatée par l'autorité ajoutée par GitHub en
+// novembre 2026 : refusée avec l'ancienne racine (« pkcs7: No certificate for signer »),
+// acceptée avec la racine à jour.
+func TestVerifyReleaseBundleNewTimestampAuthority(t *testing.T) {
+	var list apiAttestations
+	if err := json.Unmarshal(readFile(t, "attestations_v0.21.0.json"), &list); err != nil || len(list.Attestations) != 1 {
+		t.Fatalf("données de test : %v", err)
+	}
+	const name, sum = "kura-agent_0.21.0_windows_amd64.zip", "a485d48b239d4aebeb0386e105cd40913afbdfbda73024f282da72270e4f67e2"
+	if err := VerifyReleaseBundle(githubRoot(t), list.Attestations[0].Bundle, "v0.21.0", name, sum); err != nil {
+		t.Fatalf("attestation réelle de la v0.21.0 refusée : %v", err)
+	}
+}
+
 // Une seule empreinte changée dans la déclaration signée : la signature ne tient plus.
 func TestTamperedAttestation(t *testing.T) {
 	tr, b := githubRoot(t), bundleJSON(t)

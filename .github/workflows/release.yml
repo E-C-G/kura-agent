@@ -30,6 +30,14 @@ jobs:
       # Pas de release avec une vulnérabilité connue atteignable.
       - run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
       - run: go test -race -count=1 ./...
+      # Pas de release avec une racine de confiance GitHub périmée : les agents qui la
+      # recevraient ne pourraient plus vérifier les releases suivantes (self-update).
+      - name: Racine de confiance GitHub à jour
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh attestation trusted-root > "$RUNNER_TEMP/roots.jsonl"
+          python3 scripts/check-trust-root.py "$RUNNER_TEMP/roots.jsonl" internal/selfupdate/github_trusted_root.json
 
   # Linux : paquets Debian (Ubuntu) amd64 et arm64 ; amd64 installé et purgé sur le
   # runner avant publication.

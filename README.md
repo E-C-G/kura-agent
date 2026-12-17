@@ -1094,10 +1094,27 @@ embarquée (`internal/selfupdate/github_trusted_root.json`), horodatage signé p
 `https://dotcom.releases.github.com`, puis dépôt, tag, nom et empreinte de l'archive.
 
 GitHub ajoute une autorité à sa racine environ tous les six mois. Le workflow
-`trust-root.yml` compare chaque semaine la copie embarquée à celle du dépôt TUF de GitHub et
-échoue quand elle est périmée : publier alors un agent avec la nouvelle racine. Un agent resté
-sans mise à jour au-delà d'un changement d'autorité refuse les releases suivantes et se met à
-jour une fois à la main.
+`trust-root.yml` compare chaque semaine la copie embarquée à celle du dépôt TUF de GitHub
+(`scripts/check-trust-root.py`) ; quand elle est périmée, il échoue, ouvre une issue et
+publie la racine à jour en artefact (`github-trusted-root`) : la copier dans
+`internal/selfupdate/` et publier un agent. `release.yml` fait le même contrôle et refuse de
+publier avec une racine périmée.
+
+Un agent dont la racine ne connaît pas l'autorité qui a signé une release la refuse :
+`attestation … invalide : signature : failed to verify timestamps … pkcs7: No certificate for
+signer`. Ce fut le cas des agents 0.21.0 et plus anciens face aux releases signées depuis
+novembre 2026 (corrigé en 0.21.1). Il se met à jour **une fois à la main**, par un agent plus
+récent qui connaît la nouvelle autorité :
+
+- Windows : télécharger `kura-agent_<version>_windows_amd64.zip` de la release, vérifier son
+  empreinte (`certutil -hashfile <zip> SHA256`, à comparer à `SHA256SUMS` et à l'empreinte
+  affichée par GitHub), décompresser, puis en console d'administration dans ce dossier :
+  `.\kura-agent.exe self-update`. Le nouvel exécutable vérifie l'attestation avec sa racine et
+  met à jour l'agent installé dans `C:\Program Files\Kura` ;
+- Ubuntu : `sudo apt install ./kura-agent_<version>_<arch>.deb` (empreinte vérifiée de même) ;
+- macOS : même principe que Windows, avec l'archive `darwin`, `sudo ./kura-agent self-update`.
+
+Les mises à jour suivantes repassent par `self-update` comme d'habitude.
 
 Codes de sortie : 0 mis à jour, à jour (ou version de développement) · 3 version plus récente
 disponible (`--check`) · 4 refusé (droits, sauvegarde en cours, version, confirmation, espace) ·
