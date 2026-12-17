@@ -65,6 +65,7 @@ type JobPart struct {
 	Uploaded int    `json:"uploaded"`
 	Deleted  int    `json:"deleted"`
 	Skipped  int    `json:"skipped,omitempty"`
+	Locked   int    `json:"locked,omitempty"` // fichiers verrouillés tolérés pas encore sauvegardés
 	ExitCode int    `json:"exit_code"`
 	Message  string `json:"message,omitempty"`
 }
@@ -86,7 +87,7 @@ func (w *webhook) Finish(ctx context.Context, st state.Status, full bool) error 
 	}
 	for _, j := range st.Jobs {
 		p.Jobs = append(p.Jobs, JobPart{ID: j.ID, Result: j.Result, Uploaded: j.Uploaded,
-			Deleted: j.Deleted, Skipped: j.Skipped, ExitCode: j.ExitCode, Message: j.Message})
+			Deleted: j.Deleted, Skipped: j.Skipped, Locked: j.Locked, ExitCode: j.ExitCode, Message: j.Message})
 	}
 
 	// Bilans restés en attente d'abord, dans l'ordre, pour que le broker les voie tous.

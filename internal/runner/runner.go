@@ -102,6 +102,9 @@ type Deps struct {
 	Docker      func(socket string) prepare.DockerAPI
 	CheckSocket func(socket string) error
 	PausedFile  string
+	// LockedFile : suivi des fichiers verrouillés tolérés (locked.json) ; vide : pas de
+	// suivi (la tolérance s'applique, sans rappel ni vérification dans le bucket).
+	LockedFile string
 
 	Now        func() time.Time                                 // défaut : time.Now
 	Sleep      func(ctx context.Context, d time.Duration) error // défaut : attente annulable
@@ -947,6 +950,8 @@ func (r *run) job(ctx context.Context, j config.Job, preOK map[string]bool) (js 
 	// Synchronisation réelle. Le contrôle préalable (source + garde-fou) est refait
 	// avant CHAQUE tentative : entre deux essais espacés de plusieurs minutes, le disque
 	// a pu être démonté ou vidé, et --delete le propagerait au bucket.
+	var last *awscli.Counts // dernière synchronisation menée à son terme (locked_files)
+	defer func() { r.trackLocked(ctx, j, last, &js, log) }()
 	for attempt := 0; ; attempt++ {
 		_, jr, ok := r.preflight(ctx, j, jobLog, log, &js)
 		if !ok {
@@ -983,9 +988,17 @@ func (r *run) job(ctx context.Context, j config.Job, preOK map[string]bool) (js 
 			js.Result, js.Message = r.failureOf(ctx, err), err.Error()
 			break
 		}
+		last = &counts
 		outcome := awscli.Classify(code)
 		if outcome == awscli.OK {
 			js.Result, js.Message = state.ResultOK, ""
+			break
+		}
+		if res, msg, ok := tolerateLocked(j, code, counts); ok {
+			// Seuls des fichiers verrouillés tolérés ont manqué : pas de nouvelle
+			// tentative (le logiciel qui les tient ouverts ne les lâchera pas dans 5 min).
+			js.Result, js.Message = res, msg
+			log.Info("fichiers verrouillés tolérés", "résultat", res, "message", msg)
 			break
 		}
 		if outcome == awscli.Warning && counts.Skipped == 0 && counts.SkippedExcluded > 0 {

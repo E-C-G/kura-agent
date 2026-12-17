@@ -308,6 +308,26 @@ func (c *Config) Validate(opt ValidateOptions) error {
 				add(f+".guard.max_delete_ratio", "entre 0 et 1 attendu, reçu %v", g.MaxDeleteRatio)
 			}
 		}
+		if l := j.LockedFiles; l != nil {
+			if len(l.Tolerate) == 0 {
+				add(f+".locked_files.tolerate", "au moins un motif (ex. \"OXYGENE/*\", \"*.xlsx\")")
+			}
+			for k, p := range l.Tolerate {
+				switch {
+				case strings.TrimSpace(p) == "":
+					add(fmt.Sprintf("%s.locked_files.tolerate[%d]", f, k), "motif vide")
+				case p == "*" || p == "**":
+					// Tout tolérer reviendrait à ne plus jamais voir un fichier manquer.
+					add(fmt.Sprintf("%s.locked_files.tolerate[%d]", f, k), "%q tolère tout : nommer les dossiers ou extensions attendus", p)
+				}
+			}
+			if l.RemindAfter.Duration < 0 {
+				add(f+".locked_files.remind_after", "durée négative")
+			}
+			if l.MaxFiles < 0 {
+				add(f+".locked_files.max_files", "valeur négative")
+			}
+		}
 		if j.DependsOnPreTask != "" && !preProcesses[strings.ToLower(j.DependsOnPreTask)] {
 			add(f+".depends_on_pre_task", "aucune pré-tâche ne ferme %q", j.DependsOnPreTask)
 		}
