@@ -214,6 +214,13 @@ type Job struct {
 	Exclude          []string `yaml:"exclude"`
 	Guard            *Guard   `yaml:"guard"`
 	DependsOnPreTask string   `yaml:"depends_on_pre_task"`
+	// Include : seuls les fichiers qui correspondent à un de ces motifs sont pris
+	// (Exclude s'applique ensuite). Nil = tous les fichiers de la source.
+	Include []string `yaml:"include"`
+	// Every : intervalle minimal entre deux passages réussis du job (voir JobDue).
+	Every Duration `yaml:"every"`
+	// Days : jours où le job peut tourner (mon..sun) ; vide = tous.
+	Days []string `yaml:"days"`
 	// LockedFiles : fichiers que la synchronisation peut trouver verrouillés (base
 	// ouverte par un logiciel…) sans mettre le job en échec ; nil : tout fichier
 	// verrouillé compte comme aujourd'hui.
@@ -379,30 +386,31 @@ type Logging struct {
 // Duration accepte "90s", "6h", "1h30m" dans le YAML, et un nombre entier de jours ("7d").
 type Duration struct{ time.Duration }
 
-// parseDuration : time.ParseDuration, plus les jours entiers ("7d").
-func parseDuration(s string) (time.Duration, error) {
-	if n, ok := strings.CutSuffix(s, "d"); ok && n != "" {
-		days, err := strconv.Atoi(n)
-		if err != nil || days < 0 || days > 3650 {
-			return 0, fmt.Errorf("nombre de jours invalide")
-		}
-		return time.Duration(days) * 24 * time.Hour, nil
-	}
-	return time.ParseDuration(s)
-}
-
 // UnmarshalYAML implémente yaml.Unmarshaler.
 func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
 	var s string
 	if err := n.Decode(&s); err != nil {
-		return fmt.Errorf("ligne %d : durée attendue (ex. 90s, 6h)", n.Line)
+		return fmt.Errorf("ligne %d : durée attendue (ex. 90s, 6h, 7d)", n.Line)
 	}
-	v, err := parseDuration(s)
+	v, err := ParseDuration(s)
 	if err != nil {
 		return fmt.Errorf("ligne %d : durée invalide %q (ex. 90s, 6h, 7d)", n.Line, s)
 	}
 	d.Duration = v
 	return nil
+}
+
+// ParseDuration lit une durée Go (90s, 6h) ou un nombre entier de jours (7d, 30d),
+// que time.ParseDuration ne connaît pas.
+func ParseDuration(s string) (time.Duration, error) {
+	if days, ok := strings.CutSuffix(s, "d"); ok {
+		n, err := strconv.Atoi(days)
+		if err != nil || n < 0 || n > 3650 {
+			return 0, fmt.Errorf("nombre de jours invalide %q", s)
+		}
+		return time.Duration(n) * 24 * time.Hour, nil
+	}
+	return time.ParseDuration(s)
 }
 
 // MarshalYAML implémente yaml.Marshaler (utile à kura-ctl).

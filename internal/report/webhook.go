@@ -29,23 +29,26 @@ type webhook struct {
 
 // Payload est le bilan envoyé au webhook (format documenté dans le README).
 type Payload struct {
-	Event        string        `json:"event"` // run_finished
-	Host         string        `json:"host"`
-	Profile      string        `json:"profile"`
-	Bucket       string        `json:"bucket"`
-	RunID        string        `json:"run_id"`
-	Result       string        `json:"result"` // ok | warning | error | guard | cancelled
-	Success      bool          `json:"success"`
-	ExitCode     int           `json:"exit_code"`
-	Partial      bool          `json:"partial"` // lancée avec --job : tous les jobs n'ont pas tourné
-	Message      string        `json:"message,omitempty"`
-	StartedAt    time.Time     `json:"started_at"`
-	EndedAt      *time.Time    `json:"ended_at,omitempty"`
-	LastSuccess  *time.Time    `json:"last_success,omitempty"`
-	AgentVersion string        `json:"agent_version"`
-	SentAt       time.Time     `json:"sent_at"`
-	Prepares     []PreparePart `json:"prepares,omitempty"`
-	Jobs         []JobPart     `json:"jobs"`
+	// SchemaVersion : 2 depuis l'ajout de not_due (jobs[].result) et de jobs[].next_due ;
+	// absent (version 1) dans les bilans mis en attente par une version antérieure.
+	SchemaVersion int           `json:"schema_version,omitempty"`
+	Event         string        `json:"event"` // run_finished
+	Host          string        `json:"host"`
+	Profile       string        `json:"profile"`
+	Bucket        string        `json:"bucket"`
+	RunID         string        `json:"run_id"`
+	Result        string        `json:"result"` // ok | warning | error | guard | cancelled
+	Success       bool          `json:"success"`
+	ExitCode      int           `json:"exit_code"`
+	Partial       bool          `json:"partial"` // lancée avec --job : tous les jobs n'ont pas tourné
+	Message       string        `json:"message,omitempty"`
+	StartedAt     time.Time     `json:"started_at"`
+	EndedAt       *time.Time    `json:"ended_at,omitempty"`
+	LastSuccess   *time.Time    `json:"last_success,omitempty"`
+	AgentVersion  string        `json:"agent_version"`
+	SentAt        time.Time     `json:"sent_at"`
+	Prepares      []PreparePart `json:"prepares,omitempty"`
+	Jobs          []JobPart     `json:"jobs"`
 }
 
 // PreparePart résume une préparation (archive…) dans le bilan.
@@ -68,7 +71,12 @@ type JobPart struct {
 	Locked   int    `json:"locked,omitempty"` // fichiers verrouillés tolérés pas encore sauvegardés
 	ExitCode int    `json:"exit_code"`
 	Message  string `json:"message,omitempty"`
+	// NextDue : prochain passage possible d'un job pas dû (result: not_due).
+	NextDue *time.Time `json:"next_due,omitempty"`
 }
+
+// SchemaVersion du bilan JSON envoyé au webhook.
+const SchemaVersion = 2
 
 func (w *webhook) Name() string { return "webhook" }
 
@@ -76,7 +84,7 @@ func (w *webhook) Start(context.Context, state.Status, bool) error { return nil 
 
 func (w *webhook) Finish(ctx context.Context, st state.Status, full bool) error {
 	p := Payload{
-		Event: "run_finished", Host: w.opt.Host, Profile: w.opt.Profile, Bucket: w.opt.Bucket,
+		SchemaVersion: SchemaVersion, Event: "run_finished", Host: w.opt.Host, Profile: w.opt.Profile, Bucket: w.opt.Bucket,
 		RunID: st.RunID, Result: st.Result, Success: full && Succeeded(st), ExitCode: st.ExitCode,
 		Partial: !full, Message: st.Message, StartedAt: st.StartedAt, EndedAt: st.EndedAt,
 		LastSuccess: st.LastSuccess, AgentVersion: w.opt.Version, Jobs: []JobPart{},
@@ -87,7 +95,7 @@ func (w *webhook) Finish(ctx context.Context, st state.Status, full bool) error 
 	}
 	for _, j := range st.Jobs {
 		p.Jobs = append(p.Jobs, JobPart{ID: j.ID, Result: j.Result, Uploaded: j.Uploaded,
-			Deleted: j.Deleted, Skipped: j.Skipped, Locked: j.Locked, ExitCode: j.ExitCode, Message: j.Message})
+			Deleted: j.Deleted, Skipped: j.Skipped, Locked: j.Locked, ExitCode: j.ExitCode, Message: j.Message, NextDue: j.NextDue})
 	}
 
 	// Bilans restés en attente d'abord, dans l'ordre, pour que le broker les voie tous.

@@ -206,6 +206,11 @@ func Summary(st state.Status) string {
 		b.WriteString("\n")
 	}
 	for _, j := range st.Jobs {
+		if j.Result == state.ResultNotDue {
+			// Ni envoi ni durée : le message dit la dernière réussite et la prochaine date.
+			fmt.Fprintf(&b, "job %s : %s\n", j.ID, j.Message)
+			continue
+		}
 		fmt.Fprintf(&b, "job %s : %s, %d envoi(s), %d suppression(s), %.0f s", j.ID, j.Result, j.Uploaded, j.Deleted, j.DurationS)
 		if j.Message != "" {
 			fmt.Fprintf(&b, " — %s", j.Message)

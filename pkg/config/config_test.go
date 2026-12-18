@@ -439,12 +439,12 @@ func TestLockedFiles(t *testing.T) {
 
 func TestDurationDays(t *testing.T) {
 	for s, want := range map[string]time.Duration{"7d": 168 * time.Hour, "0d": 0, "90s": 90 * time.Second, "1h30m": 90 * time.Minute} {
-		if got, err := parseDuration(s); err != nil || got != want {
+		if got, err := ParseDuration(s); err != nil || got != want {
 			t.Errorf("%s : %v, %v", s, got, err)
 		}
 	}
 	for _, s := range []string{"d", "1.5d", "-1d", "7days", "99999d"} {
-		if _, err := parseDuration(s); err == nil {
+		if _, err := ParseDuration(s); err == nil {
 			t.Errorf("%q accepté", s)
 		}
 	}

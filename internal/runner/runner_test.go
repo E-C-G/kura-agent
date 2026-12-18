@@ -720,6 +720,7 @@ func (b *bench) runWith(ctx context.Context, opt Options, rep *fakeReporter) sta
 		HistoryFile: filepath.Join(b.dir, "history.jsonl"),
 		RunsDir:     filepath.Join(b.dir, "logs", "runs"),
 		Sleep:       func(ctx context.Context, d time.Duration) error { return ctx.Err() },
+		Now:         b.now,
 	})
 	if err != nil {
 		b.t.Fatal(err)

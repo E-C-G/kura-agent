@@ -197,3 +197,29 @@ func TestUpdatedToast(t *testing.T) {
 		}
 	}
 }
+
+// Job pas dû : une ligne de prochaine sauvegarde dans le menu, rien dans l'état de l'icône.
+func TestModelNotDue(t *testing.T) {
+	st := okStatus(now.Add(-11 * time.Hour))
+	next := time.Date(2026, 10, 31, 0, 0, 0, 0, time.Local) // samedi
+	st.Jobs = []state.JobStatus{
+		{ID: "data", Name: "Données serveur", Result: state.ResultOK},
+		{ID: "outlook", Name: "Outlook alice", Result: state.ResultNotDue, NextDue: &next, Message: "pas dû : dernière réussite le 24/10/2026"},
+	}
+	v := Compute(Input{Status: st, Config: cfg(), Now: now, User: "alice"})
+	if v.Icon != IconOK {
+		t.Fatalf("job pas dû et à jour : icône OK attendue, reçu %v (%s)", v.Icon, v.Tooltip)
+	}
+	if len(v.JobLines) != 1 || v.JobLines[0] != "Outlook alice : prochaine sauvegarde sam. 31/10" {
+		t.Fatalf("ligne de prochaine sauvegarde attendue, reçu %q", v.JobLines)
+	}
+
+	// Avertissement d'un autre job : la raison n'est jamais le job pas dû.
+	st.Result = state.ResultWarning
+	st.Jobs = append(st.Jobs, state.JobStatus{Name: "Disque F:", Result: state.ResultWarning, Message: "2 fichier(s) ignoré(s)"})
+	st.Jobs[0], st.Jobs[1] = st.Jobs[1], st.Jobs[0]
+	v = Compute(Input{Status: st, Config: cfg(), Now: now, User: "alice"})
+	if !strings.Contains(v.Tooltip, "Disque F: – 2 fichier(s) ignoré(s)") {
+		t.Errorf("raison de l'avertissement inattendue : %q", v.Tooltip)
+	}
+}

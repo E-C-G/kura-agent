@@ -59,7 +59,8 @@ func ExitCodeFor(result string) int {
 
 // Options sont les choix de la ligne de commande.
 type Options struct {
-	JobIDs       []string // vide = tous les jobs
+	JobIDs       []string // vide = tous les jobs dus ; un job choisi tourne même s'il n'est pas dû
+	All          bool     // tous les jobs, dus ou non (every, days ignorés)
 	DryRun       bool     // simulation : rien n'est copié ni supprimé, Outlook n'est pas fermé
 	ForceDeletes bool     // lève le garde-fou de suppressions pour cette exécution
 }
@@ -188,8 +189,14 @@ func Run(ctx context.Context, cfg *config.Config, opt Options, d Deps) (state.St
 	} else if prev != nil {
 		r.st.LastSuccess = prev.LastSuccess
 		r.st.JobLastSuccess = prev.JobLastSuccess
+		r.st.JobLastResult = prev.JobLastResult
+		r.st.JobSince = prev.JobSince
 		r.st.PrepareLastSize = prev.PrepareLastSize
 	}
+	// Une exécution complète (sans --job) ne lance que les jobs dus ; les autres figurent
+	// au bilan en not_due, avec leur prochaine date.
+	full := len(opt.JobIDs) == 0
+	jobs = r.dueJobs(jobs, full && !opt.All, start)
 	r.save()
 	r.broadcast(ipc.Msg{Type: ipc.TypeStarted, RunID: runID, Total: len(jobs), DryRun: opt.DryRun})
 
@@ -205,7 +212,7 @@ func Run(ctx context.Context, cfg *config.Config, opt Options, d Deps) (state.St
 
 	if d.Reporter != nil && !opt.DryRun {
 		sctx, cancel := context.WithTimeout(ctx, time.Minute)
-		if err := d.Reporter.Start(sctx, r.st, len(jobs) == len(cfg.Jobs)); err != nil {
+		if err := d.Reporter.Start(sctx, r.st, full); err != nil {
 			log.Warn("bilan : signal de début non envoyé", "destination", d.Reporter.Name(), "err", err)
 		}
 		cancel()
@@ -213,6 +220,9 @@ func Run(ctx context.Context, cfg *config.Config, opt Options, d Deps) (state.St
 
 	log.Info("début de l'exécution", "run_id", runID, "profil", cfg.Profile.Name,
 		"bucket", cfg.Profile.Bucket, "jobs", jobIDs(jobs), "simulation", opt.DryRun, "force_deletes", opt.ForceDeletes)
+	for _, js := range r.st.Jobs {
+		log.Info("job pas dû, non lancé", "job", js.ID, "raison", js.Message)
+	}
 
 	// Les pré-tâches (préavis et fermeture d'Outlook, reports compris) avancent en même
 	// temps que les jobs qui n'en dépendent pas : un report d'une heure ne retarde que
@@ -290,6 +300,18 @@ func Run(ctx context.Context, cfg *config.Config, opt Options, d Deps) (state.St
 	if overall == state.ResultSkipped {
 		overall = state.ResultWarning // un job sauté n'est pas un échec, mais doit se voir
 	}
+	// Un job pas dû mais en retard, ou en échec à son dernier passage, n'est pas à jour :
+	// l'exécution le signale (avertissement) et la réussite globale n'avance pas.
+	if len(r.behind) > 0 {
+		overall = state.Worst(overall, state.ResultWarning)
+		ids := make([]string, 0, len(r.behind))
+		for _, js := range r.st.Jobs {
+			if r.behind[js.ID] {
+				ids = append(ids, js.ID)
+			}
+		}
+		r.st.Message = joinMessages(r.st.Message, "job(s) pas dû(s) mais pas à jour : "+strings.Join(ids, ", "))
+	}
 	switch {
 	case errors.Is(runCtx.Err(), context.DeadlineExceeded) && ctx.Err() == nil:
 		overall = state.Worst(overall, state.ResultError)
@@ -304,23 +326,34 @@ func Run(ctx context.Context, cfg *config.Config, opt Options, d Deps) (state.St
 	r.st.EndedAt = &end
 	r.st.ExitCode = ExitCodeFor(overall)
 	if !opt.DryRun {
-		// Dernière réussite par job : seuls les jobs réellement synchronisés comptent.
-		allDone := len(jobs) == len(cfg.Jobs)
+		// Dernière réussite et dernier résultat par job : seuls les jobs réellement
+		// lancés comptent ; un job pas dû garde les siens.
+		allDone := full
+		if r.st.JobLastResult == nil {
+			r.st.JobLastResult = map[string]string{}
+		}
 		for _, j := range r.st.Jobs {
-			if j.Result == state.ResultOK || j.Result == state.ResultWarning {
+			switch j.Result {
+			case state.ResultNotDue:
+				allDone = allDone && !r.behind[j.ID]
+			case state.ResultOK, state.ResultWarning:
 				if r.st.JobLastSuccess == nil {
 					r.st.JobLastSuccess = map[string]time.Time{}
 				}
 				r.st.JobLastSuccess[j.ID] = end
-			} else {
+				r.st.JobLastResult[j.ID] = j.Result
+			default:
+				r.st.JobLastResult[j.ID] = j.Result
 				allDone = false
 			}
 		}
-		// Dernière réussite globale : tous les jobs configurés ont tourné sans erreur.
-		// Un job sauté (Outlook resté ouvert) ou une exécution partielle (--job) ne compte pas.
+		// Dernière réussite globale : chaque job configuré a réussi, ou n'était pas dû et
+		// reste à jour. Un job sauté (Outlook resté ouvert) ou une exécution partielle
+		// (--job) ne compte pas.
 		if allDone {
 			r.st.LastSuccess = &end
 		}
+		r.noteJobSince(start)
 	}
 	r.save()
 	if err := state.AppendHistory(d.HistoryFile, r.st); err != nil {
@@ -333,7 +366,7 @@ func Run(ctx context.Context, cfg *config.Config, opt Options, d Deps) (state.St
 		} else {
 			// Contexte propre : une exécution annulée ou hors délai doit quand même être signalée.
 			fctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			if err := d.Reporter.Finish(fctx, r.st, len(jobs) == len(cfg.Jobs)); err != nil {
+			if err := d.Reporter.Finish(fctx, r.st, full); err != nil {
 				log.Warn("bilan non envoyé", "destination", d.Reporter.Name(), "err", err)
 			} else {
 				log.Info("bilan envoyé", "destination", d.Reporter.Name())
@@ -361,6 +394,9 @@ type run struct {
 	runDir string
 	mu     sync.Mutex // st : pré-tâches et jobs s'exécutent en parallèle
 	st     state.Status
+	// behind : jobs pas dus à cette exécution mais pas à jour (en retard, ou en échec à
+	// leur dernier passage).
+	behind map[string]bool
 
 	// closed : par processus (en minuscules), sessions où il a été fermé et chemin de
 	// son exécutable, pour la relance par l'icône.
@@ -1048,7 +1084,7 @@ func (r *run) preflight(ctx context.Context, j config.Job, out io.Writer, log *s
 		log.Error("source refusée", "source", j.Source, "err", err)
 		return nil, j, false
 	}
-	census, err := guard.Scan(j.Source, j.Exclude)
+	census, err := guard.ScanFiltered(j.Source, j.Include, j.Exclude)
 	if err != nil {
 		js.Result, js.Message = state.ResultError, err.Error()
 		log.Error("parcours de la source impossible", "err", err)
@@ -1134,7 +1170,7 @@ func (r *run) syncOnce(ctx context.Context, j config.Job, dryRun bool, out io.Wr
 	args := awscli.SyncArgs(r.cfg.Profile, j, dryRun)
 	fmt.Fprintf(out, "$ %s %s\n", r.d.AWSCLI, strings.Join(quoteArgs(args), " "))
 	c := awscli.NewCounter(out)
-	c.Excluded = awscli.ExcludeMatcher(j.Source, j.Exclude)
+	c.Excluded = awscli.FilterMatcher(j.Source, j.Include, j.Exclude)
 	if !dryRun {
 		// Chaque fichier envoyé est contrôlé : un lien posé après le parcours préalable
 		// est repéré au passage.

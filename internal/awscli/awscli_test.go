@@ -269,3 +269,40 @@ func TestExcludeMatcherDriveRootDoubleSlash(t *testing.T) {
 		t.Errorf("comptes : %+v", got)
 	}
 }
+
+// include : tout écarter, reprendre les motifs, puis les exclusions du job et, en
+// dernier, celles des liens (ajoutées à la fin de j.Exclude par le runner).
+func TestSyncArgsInclude(t *testing.T) {
+	pst := config.Job{
+		ID: "pst", Source: "E:/", Destination: "PST/E", Delete: true,
+		Include: []string{"*.pst", "*.ost"},
+		Exclude: []string{"*$RECYCLE.BIN*", "a/j", "a/j/*"},
+	}
+	got := strings.Join(SyncArgs(profile, pst, false), " ")
+	want := "--exclude * --include *.pst --include *.ost --exclude *$RECYCLE.BIN* --exclude a/j --exclude a/j/* --delete"
+	if !strings.HasSuffix(got, want) {
+		t.Errorf("filtres :\n reçu   %s\n attendu …%s", got, want)
+	}
+	// Sans include : aucun --exclude * ajouté.
+	pst.Include = nil
+	if got := strings.Join(SyncArgs(profile, pst, false), " "); strings.Contains(got, "--exclude * ") || strings.Contains(got, "--include") {
+		t.Errorf("sans include, filtres inchangés attendus : %s", got)
+	}
+}
+
+func TestFilterMatcher(t *testing.T) {
+	m := filterMatcher("E:/", []string{"*.pst"}, []string{"*$RECYCLE.BIN*"}, true)
+	for path, want := range map[string]bool{
+		`E:\ACME - Alice Martin.pst`:     false,
+		`E:\archives\2024\old.PST`:       false,
+		`E:\compta\bilan.xlsx`:           true, // hors include
+		`E:\$RECYCLE.BIN\S-1-5\mail.pst`: true, // exclu
+	} {
+		if got := m(path); got != want {
+			t.Errorf("%s : écarté=%v, attendu %v", path, got, want)
+		}
+	}
+	if filterMatcher("E:/", nil, nil, true)(`E:\x`) {
+		t.Error("sans filtre, rien n'est écarté")
+	}
+}
