@@ -252,7 +252,7 @@ type Guard struct {
 // jusqu'à ce qu'il parte, avec un rappel passé RemindAfter et une alerte immédiate
 // s'il n'a aucune copie dans le bucket.
 type LockedFiles struct {
-	// Tolerate : motifs à la manière de --exclude, relatifs à la source (OXYGENE/*, *.xlsx).
+	// Tolerate : motifs à la manière de --exclude, relatifs à la source (GESTION/*, *.xlsx).
 	Tolerate []string `yaml:"tolerate"`
 	// RemindAfter : délai au-delà duquel un fichier toujours pas sauvegardé met le job en
 	// avertissement ; défaut 7 jours.

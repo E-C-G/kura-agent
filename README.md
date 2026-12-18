@@ -721,7 +721,7 @@ Dépasser `max_duration` termine l'exécution en erreur (code 2).
 
 ### Fichiers verrouillés (`locked_files`)
 
-Un logiciel qui garde ses fichiers ouverts en exclusif (base de gestion sur un serveur TSE,
+Un logiciel qui garde ses fichiers ouverts en exclusif (base de gestion sur un serveur de bureau à distance,
 classeur Excel ouvert) empêche la CLI de les lire : `upload failed: … AWS_ERROR_NO_PERMISSION`
 (erreur d'ouverture **sur la machine**, pas un refus du bucket) ou `Skipping file … not
 readable`. Sans réglage, le job finit en erreur (code 1 de la CLI, retenté deux fois) ou en
@@ -732,7 +732,7 @@ avertissement chaque soir où le logiciel est resté ouvert, et ces alertes masq
     source: "E:/"
     destination: DATA
     locked_files:
-      tolerate: ["OXYGENE/*", "*.xlsx"]   # motifs relatifs à la source, comme exclude
+      tolerate: ["GESTION/*", "*.xlsx"]   # motifs relatifs à la source, comme exclude
       remind_after: 7d                    # défaut 7d (« 168h » aussi accepté)
       max_files: 500                      # défaut 500
 ```

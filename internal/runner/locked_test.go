@@ -40,7 +40,7 @@ func (b *bench) lockedState() map[string]*state.LockedEntry {
 	return l.Jobs["data"]
 }
 
-// Oxygène ouvert : ses fichiers ne s'ouvrent pas, le reste part. Avec locked_files, le
+// Logiciel de gestion ouvert : ses fichiers ne s'ouvrent pas, le reste part. Avec locked_files, le
 // job est OK, sans nouvelle tentative, et les fichiers sont suivis.
 func TestLockedFilesToleratedAndTracked(t *testing.T) {
 	b, _ := lockedBench(t)

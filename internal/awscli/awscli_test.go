@@ -157,23 +157,23 @@ func TestLinkExcludePatternsMatch(t *testing.T) {
 	}
 }
 
-// Lignes réelles d'un serveur (Oxygène ouvert, Excel ouvert, nom trop long) : seules les
+// Lignes de la CLI sur un serveur (logiciel de gestion ouvert, Excel ouvert, nom trop long) : seules les
 // erreurs d'ouverture locale sont des fichiers verrouillés ; un refus du bucket n'en est
 // jamais un.
 func TestLockedAndFailedLines(t *testing.T) {
 	out := strings.Join([]string{
-		`warning: Skipping file E:\\BIERES\eyJidWNr.webp. File does not exist.`,
-		`warning: Skipping file E:\\Documents\~$top-race4.xlsx. File/Directory is not readable.`,
-		`upload failed: E:\OXYGENE\OXYPP\systeme\SYSGRP.H00 to s3://kura-cccg-server/DATA/OXYGENE/OXYPP/systeme/SYSGRP.H00 AWS_ERROR_NO_PERMISSION: User does not have permission to perform the requested action.`,
-		`upload failed: E:\Mes docs\a b.txt to s3://kura-cccg-server/DATA/Mes docs/a b.txt [WinError 32] The process cannot access the file because it is being used by another process`,
-		`upload failed: E:\x.txt to s3://kura-cccg-server/DATA/x.txt An error occurred (AccessDenied) when calling the PutObject operation: Access Denied`,
-		`delete failed: s3://kura-cccg-server/DATA/y.txt An error occurred (AccessDenied) when calling the DeleteObject operation`,
+		`warning: Skipping file E:\\CACHE\eyJhIjoxfQ.webp. File does not exist.`,
+		`warning: Skipping file E:\\Documents\~$classeur.xlsx. File/Directory is not readable.`,
+		`upload failed: E:\GESTION\BASES\CLIENTS$.DAT to s3://acme-srv01/DATA/GESTION/BASES/CLIENTS$.DAT AWS_ERROR_NO_PERMISSION: User does not have permission to perform the requested action.`,
+		`upload failed: E:\Mes docs\a b.txt to s3://acme-srv01/DATA/Mes docs/a b.txt [WinError 32] The process cannot access the file because it is being used by another process`,
+		`upload failed: E:\x.txt to s3://acme-srv01/DATA/x.txt An error occurred (AccessDenied) when calling the PutObject operation: Access Denied`,
+		`delete failed: s3://acme-srv01/DATA/y.txt An error occurred (AccessDenied) when calling the DeleteObject operation`,
 		`fatal error: Could not connect to the endpoint URL`,
 	}, "\n") + "\n"
 	got := CountLines(strings.NewReader(out))
 	want := []LockedFile{
-		{Path: `E:\\Documents\~$top-race4.xlsx`, Skipped: true},
-		{Path: `E:\OXYGENE\OXYPP\systeme\SYSGRP.H00`},
+		{Path: `E:\\Documents\~$classeur.xlsx`, Skipped: true},
+		{Path: `E:\GESTION\BASES\CLIENTS$.DAT`},
 		{Path: `E:\Mes docs\a b.txt`},
 	}
 	if !reflect.DeepEqual(got.Locked, want) {
@@ -191,10 +191,10 @@ func TestRelPath(t *testing.T) {
 		want          string
 		ok            bool
 	}{
-		{"E:/", `E:\\OXYGENE\OXYPP\a.$D1`, true, "OXYGENE/OXYPP/a.$D1", true},
-		{"E:/", `e:\Oxygene\b`, true, "Oxygene/b", true},
-		{`C:\Users\jj\Outlook`, `C:\Users\jj\Outlook\jj.pst`, true, "jj.pst", true},
-		{`C:\Users\jj\Outlook`, `C:\Users\jj\OutlookX\jj.pst`, true, "", false},
+		{"E:/", `E:\\GESTION\BASES\a$b.DAT`, true, "GESTION/BASES/a$b.DAT", true},
+		{"E:/", `e:\Gestion\b`, true, "Gestion/b", true},
+		{`C:\Users\alice\Outlook`, `C:\Users\alice\Outlook\alice.pst`, true, "alice.pst", true},
+		{`C:\Users\alice\Outlook`, `C:\Users\alice\OutlookX\alice.pst`, true, "", false},
 		{"/srv/data", "/srv/data/compta/a.db", false, "compta/a.db", true},
 		{"/srv/data", "/srv/database/a.db", false, "", false},
 		{"/srv/data", "/SRV/data/a.db", false, "", false},
@@ -208,20 +208,20 @@ func TestRelPath(t *testing.T) {
 }
 
 func TestRelMatcher(t *testing.T) {
-	m := relMatcher([]string{"OXYGENE/*", "*.xlsx", `Outlook\*.pst`}, true)
+	m := relMatcher([]string{"GESTION/*", "*.xlsx", `Outlook\*.pst`}, true)
 	for rel, want := range map[string]bool{
-		"OXYGENE/OXYPP/systeme/SYSGRP.H00": true,
-		"oxygene/a":                        true,
-		"Documents/top-race4.xlsx":         true,
-		"Outlook/jj.pst":                   true,
-		"Documents/top-race4.docx":         false,
-		"AUTRE/OXYGENE/a":                  false,
+		"GESTION/BASES/CLIENTS$.DAT": true,
+		"gestion/a":                  true,
+		"Documents/classeur.xlsx":    true,
+		"Outlook/alice.pst":          true,
+		"Documents/classeur.docx":    false,
+		"AUTRE/GESTION/a":            false,
 	} {
 		if m(rel) != want {
 			t.Errorf("%q : %v, attendu %v", rel, !want, want)
 		}
 	}
-	if relMatcher([]string{"OXYGENE/*"}, false)("oxygene/a") {
+	if relMatcher([]string{"GESTION/*"}, false)("gestion/a") {
 		t.Error("hors Windows, la casse compte")
 	}
 }
