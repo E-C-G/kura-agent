@@ -25,8 +25,12 @@ func (m Manager) dir() string {
 	return m.Dir
 }
 
-// Install écrit les deux unités (seulement si elles changent), recharge systemd et
+func (m Manager) dropIn() string { return filepath.Join(m.dir(), DropInDir, DropInName) }
+
+// Install écrit les unités (seulement si elles changent), recharge systemd et
 // active le timer. Le service n'est jamais activé seul : seul le timer le lance.
+// Sans u.Credentials, l'unité complémentaire des secrets est retirée (systemd mis à
+// jour depuis l'installation précédente).
 func (m Manager) Install(u Units) error {
 	if m.unavailable != nil {
 		return m.unavailable
@@ -36,6 +40,22 @@ func (m Manager) Install(u Units) error {
 		c, err := writeIfChanged(filepath.Join(m.dir(), name), []byte(content))
 		if err != nil {
 			return fmt.Errorf("%s : %w", name, err)
+		}
+		changed = changed || c
+	}
+	if u.Credentials != "" {
+		if err := os.MkdirAll(filepath.Dir(m.dropIn()), 0o755); err != nil {
+			return err
+		}
+		c, err := writeIfChanged(m.dropIn(), []byte(u.Credentials))
+		if err != nil {
+			return fmt.Errorf("%s : %w", DropInName, err)
+		}
+		changed = changed || c
+	} else {
+		c, err := removeDropIn(m.dropIn())
+		if err != nil {
+			return err
 		}
 		changed = changed || c
 	}
@@ -67,10 +87,50 @@ func (m Manager) Remove() error {
 			errs = append(errs, err)
 		}
 	}
+	if _, err := removeDropIn(m.dropIn()); err != nil {
+		errs = append(errs, err)
+	}
 	if err := m.Run("daemon-reload"); err != nil {
 		errs = append(errs, err)
 	}
 	return errors.Join(errs...)
+}
+
+// SyncCredentials réécrit l'unité complémentaire des secrets d'après les noms du
+// coffre, si elle existe (systemd 250 à 253), puis recharge systemd. Sans elle
+// (ImportCredential, ou rien d'installé), rien à faire : install l'écrira.
+func (m Manager) SyncCredentials(names []string) error {
+	if m.unavailable != nil {
+		return nil
+	}
+	if _, err := os.Stat(m.dropIn()); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	content, err := CredentialsDropIn(names)
+	if err != nil {
+		return err
+	}
+	changed, err := writeIfChanged(m.dropIn(), []byte(content))
+	if err != nil {
+		return fmt.Errorf("%s : %w", DropInName, err)
+	}
+	if changed {
+		return m.Run("daemon-reload")
+	}
+	return nil
+}
+
+// removeDropIn retire l'unité complémentaire et son dossier s'il est vide ; changed :
+// elle existait.
+func removeDropIn(path string) (changed bool, err error) {
+	if err := os.Remove(path); errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	// Dossier gardé s'il contient d'autres compléments de l'administrateur.
+	_ = os.Remove(filepath.Dir(path))
+	return true, nil
 }
 
 // Exists indique si le timer est installé.

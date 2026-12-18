@@ -46,6 +46,7 @@ type fakeSys struct {
 	busy       int    // acquireLock répond ErrBusy ce nombre de fois
 	audits     []string
 	reports    []string
+	systemd    int // version de systemd (0 : 255)
 }
 
 func (f *fakeSys) system(dir string) system {
@@ -506,6 +507,12 @@ func (f *fakeSys) linuxSystem(dir string) system {
 	sys.linux = true
 	sys.ensureAccount = func() (bool, error) { f.calls = append(f.calls, "account"); return true, nil }
 	sys.installTimer = func(u systemd.Units) error { f.calls = append(f.calls, "timer"); f.units = u; return nil }
+	sys.systemdVersion = func() (int, error) {
+		if f.systemd == 0 {
+			return 255, nil
+		}
+		return f.systemd, nil
+	}
 	sys.registerTask = func(string) error { f.t.Fatal("tâche Windows sous Linux"); return nil }
 	sys.installBinary = func(string) (string, string, error) {
 		f.calls = append(f.calls, "binary")
@@ -556,6 +563,59 @@ func TestInstallLinux(t *testing.T) {
 	}
 	if b, err := os.ReadFile(sys.configFile); err != nil || !strings.Contains(string(b), "acme-srv01") {
 		t.Fatalf("configuration non installée : %v", err)
+	}
+}
+
+// Debian 12 (systemd 252) : pas d'ImportCredential=, les secrets du coffre déclarés
+// un par un dans l'unité complémentaire, y compris un secret que la configuration ne
+// cite pas (le service les reçoit tous, comme avec ImportCredential=kura.*).
+func TestInstallLinuxSystemd252(t *testing.T) {
+	dir := t.TempDir()
+	f := &fakeSys{t: t, systemd: 252}
+	sys := f.linuxSystem(dir)
+	if err := sys.vault.Set("vw-db", "mot-de-passe"); err != nil {
+		t.Fatal(err)
+	}
+	cfg := writeConfig(t, dir, "")
+	if code := install(sys, installOptions{cfgPath: cfg}); code != 0 {
+		t.Fatalf("code %d ; appels %v\n%s", code, f.calls, sys.out)
+	}
+	if strings.Contains(f.units.Service, "ImportCredential") && !strings.Contains(f.units.Service, "antérieur à ImportCredential") {
+		t.Errorf("ImportCredential= sous systemd 252 :\n%s", f.units.Service)
+	}
+	for _, w := range []string{"LoadCredentialEncrypted=kura.hc-url:/etc/credstore.encrypted/kura.hc-url",
+		"LoadCredentialEncrypted=kura.vw-db:/etc/credstore.encrypted/kura.vw-db",
+		"LoadCredentialEncrypted=kura.wasabi:/etc/credstore.encrypted/kura.wasabi"} {
+		if !strings.Contains(f.units.Credentials, w) {
+			t.Errorf("unité complémentaire sans %q :\n%s", w, f.units.Credentials)
+		}
+	}
+	if !strings.Contains(sys.out.(*strings.Builder).String(), "systemd 252 (sans ImportCredential=) : 3 secret(s) du coffre") {
+		t.Errorf("sortie :\n%s", sys.out)
+	}
+
+	// systemd récent : ImportCredential=, pas d'unité complémentaire.
+	f2 := &fakeSys{t: t, systemd: 257}
+	sys2 := f2.linuxSystem(t.TempDir())
+	if code := install(sys2, installOptions{cfgPath: writeConfig(t, t.TempDir(), "")}); code != 0 || f2.units.Credentials != "" ||
+		!strings.Contains(f2.units.Service, "ImportCredential=kura.*") {
+		t.Fatalf("systemd 257 : code %d\n%s\n%s", code, f2.units.Service, f2.units.Credentials)
+	}
+}
+
+func TestInstallLinuxRefusesOldSystemd(t *testing.T) {
+	dir := t.TempDir()
+	f := &fakeSys{t: t, systemd: 249}
+	sys := f.linuxSystem(dir)
+	if code := install(sys, installOptions{cfgPath: writeConfig(t, dir, "")}); code != exitInstallFailed {
+		t.Fatalf("code %d", code)
+	}
+	// Refusé avant le compte, le coffre et la configuration.
+	if got := strings.Join(f.calls, " "); got != "admin" {
+		t.Fatalf("appels : %s", got)
+	}
+	if _, err := os.Stat(sys.configFile); err == nil {
+		t.Fatal("configuration installée")
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -33,6 +34,7 @@ import (
 	"github.com/E-C-G/kura-agent/internal/runner"
 	"github.com/E-C-G/kura-agent/internal/setup"
 	"github.com/E-C-G/kura-agent/internal/state"
+	"github.com/E-C-G/kura-agent/internal/systemd"
 	"github.com/E-C-G/kura-agent/pkg/config"
 )
 
@@ -364,7 +366,17 @@ func awsKeysEnv(cfg *config.Config) ([]string, error) {
 	return k.Env(), nil
 }
 
-func vault() creds.Store { return creds.System(paths.CredentialsDir()) }
+// vault : coffre du système. Sous Linux, chaque secret enregistré ou supprimé met à
+// jour la liste des secrets du service quand systemd (250 à 253) n'a pas
+// ImportCredential= : sans cela, un secret ajouté n'arriverait pas au service, et
+// un secret supprimé l'empêcherait de démarrer.
+func vault() creds.Store {
+	s := creds.System(paths.CredentialsDir())
+	if runtime.GOOS == "linux" && !platform.DevMode() {
+		s = s.OnChange(systemd.System().SyncCredentials)
+	}
+	return s
+}
 
 func joinAWSKeys(id, secret string) (string, error) { return creds.JoinAWSKeys(id, secret) }
 

@@ -16,3 +16,12 @@ func systemctl(args ...string) error {
 	}
 	return nil
 }
+
+// Version renvoie la version de systemd de la machine (systemctl --version).
+func Version() (int, error) {
+	out, err := exec.Command("systemctl", "--version").Output()
+	if err != nil {
+		return 0, fmt.Errorf("systemctl --version : %v", err)
+	}
+	return ParseVersion(string(out))
+}

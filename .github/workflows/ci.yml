@@ -148,6 +148,58 @@ jobs:
             dist/kura-agentw.exe
           retention-days: 14
 
+  # Debian 12 : systemd 252, sans ImportCredential= (secrets déclarés un par un dans
+  # kura-sync.service.d/kura-credentials.conf). Unités générées relues par
+  # systemd-analyze verify de ce systemd ; paquet installé (Depends: systemd >= 250),
+  # secret chiffré par systemd-creds 252 et relu sous le nom attendu par
+  # LoadCredentialEncrypted=, puis paquet purgé. Le conteneur n'a pas systemd comme
+  # PID 1 : le timer lui-même est essayé sur le vrai Ubuntu (job linux).
+  debian12:
+    name: Debian 12 · systemd 252, paquet deb
+    runs-on: ubuntu-24.04
+    container: debian:12
+    # Dans un conteneur, run utilise sh par défaut (pas de pipefail ni de ${VAR::7}).
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Outils
+        run: |
+          apt-get update -q
+          apt-get install -y -q --no-install-recommends systemd gpgv ca-certificates git tar gzip
+          systemctl --version | head -1
+
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.mod
+
+      - name: Unités systemd
+        run: |
+          set -o pipefail
+          go test -count=1 -v -run 'TestUnitsVerifiedBySystemd|TestVerifyReadsCredentialsDropIn|TestGenerate|TestManager|TestParseVersion|TestCredstoreMatchesVault' ./internal/systemd/ 2>&1 | tee test.log
+          grep -q 'systemd 252' test.log || { echo "::error::systemd-analyze verify n'a pas tourné avec systemd 252"; exit 1; }
+          grep -q -- '--- PASS: TestUnitsVerifiedBySystemd' test.log || { echo "::error::TestUnitsVerifiedBySystemd non joué"; exit 1; }
+
+      - name: Paquet deb, coffre systemd-creds
+        run: |
+          set -x
+          # Dépôt monté dans le conteneur sous un autre propriétaire : git refuse d'en
+          # lire l'état, d'où -buildvcs=false.
+          CGO_ENABLED=0 go build -buildvcs=false -o dist/kura-agent ./cmd/kura-agent
+          sh scripts/build-deb.sh "0.0.0-dev+${GITHUB_SHA::7}" amd64 dist/kura-agent dist
+          dpkg -i dist/kura-agent_*_amd64.deb
+          id kura-agent
+          KURA_CI_SECRET=https://hc-ping.com/essai-ci kura-agent credentials set hc-url --from-env KURA_CI_SECRET
+          kura-agent credentials list | grep -x hc-url
+          test "$(systemd-creds decrypt --name=kura.hc-url /etc/credstore.encrypted/kura.hc-url -)" = https://hc-ping.com/essai-ci
+          kura-agent credentials delete hc-url
+          test ! -e /etc/credstore.encrypted/kura.hc-url
+          dpkg --purge kura-agent
+          test ! -e /usr/bin/kura-agent
+
   # Les tests qui touchent au système (verrou, chemins, renommage de fichiers)
   # passent aussi sur un vrai Windows.
   windows:
