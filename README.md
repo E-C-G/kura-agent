@@ -167,7 +167,11 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
   concurrence, puis `kura-agent.exe` conservé 14 jours comme artefact du build ;
 - Windows : tests sur un vrai Windows (verrou, chemins, remplacement de fichiers) et lancement du binaire.
 
-**Publication** (`.github/workflows/release.yml`), déclenchée par un tag :
+**Publication** (`.github/workflows/release.yml`), déclenchée par un tag. Le plus simple :
+Actions › *Nouvelle version* › *Run workflow* sur `main`, avec la version (ex. `0.21.0`). Ce
+workflow refuse une version vide, hors format SemVer ou pas plus grande que la dernière étiquette,
+attend la CI verte du dernier commit de `main`, pose l'étiquette `v0.21.0` et lance la publication.
+À la main, c'est :
 
 ```sh
 git tag v0.2.0

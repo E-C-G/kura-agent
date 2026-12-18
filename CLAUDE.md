@@ -147,13 +147,18 @@ Essais contre de vrais services, sautés sans leurs variables (lancés par la CI
 ## Publication
 
 1. CI verte sur `main`, README à jour.
-2. Étiquette `vMAJEUR.MINEUR.CORRECTIF` (suffixe `-rc1` = pré-version) poussée sur `main` :
-   `.github/workflows/release.yml` relance tests et govulncheck, construit Windows (zip + exe, signé
+2. Étiquette `vMAJEUR.MINEUR.CORRECTIF` (suffixe `-rc1` = pré-version) sur `main`, posée par le
+   workflow « Nouvelle version » (`.github/workflows/version-tag.yml` : Actions › Run workflow sur
+   `main`, version SemVer supérieure à la dernière ; il attend la CI verte du dernier commit, pose
+   l'étiquette et lance la publication) ou poussée à la main. `.github/workflows/release.yml`
+   relance tests et govulncheck, construit Windows (zip + exe, signé
    si `WINDOWS_SIGNING_CERT`), deb amd64/arm64 (installé puis purgé), archives macOS, `SHA256SUMS`,
    publie la release, puis exige qu'elle soit immuable et attestée (sinon `self-update` la refuse).
    Le workflow peut aussi être relancé à la main (`workflow_dispatch`) sur une étiquette existante.
 3. **Une session Claude ne peut pas pousser d'étiquette** ni supprimer une branche distante
-   (refusés par le proxy). Elle prépare la PR et indique la version à publier ; l'utilisateur
-   pousse l'étiquette (`git tag v0.21.0 && git push origin v0.21.0`).
+   (refusés par le proxy). Elle publie par le workflow « Nouvelle version »
+   (`gh api repos/E-C-G/kura-agent/actions/workflows/version-tag.yml/dispatches -f ref=main
+   -f 'inputs[version]=0.23.0'`) quand l'utilisateur le demande, ou indique la version à
+   publier pour qu'il pousse l'étiquette (`git tag v0.23.0 && git push origin v0.23.0`).
 
 Accès GitHub depuis une session Claude : `gh api` (REST) seulement, GraphQL indisponible.
