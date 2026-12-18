@@ -351,6 +351,18 @@ func excludeMatcher(source string, patterns []string, windows bool) func(string)
 		sep = `\`
 		norm = func(s string) string { return strings.ToLower(strings.ReplaceAll(s, "/", `\`)) }
 	}
+	// La CLI écrit les avertissements avec une barre doublée après la racine d'un
+	// lecteur (« E:\\CACHE\x ») : sans la réduire, un motif ancré comme
+	// « CACHE/eyJ* » ne reconnaissait pas le fichier exclu (seuls les motifs qui
+	// commencent par « * » passaient).
+	base := norm
+	norm = func(s string) string {
+		s = base(s)
+		for strings.Contains(s, sep+sep) {
+			s = strings.ReplaceAll(s, sep+sep, sep)
+		}
+		return s
+	}
 	root := strings.TrimRight(norm(source), sep)
 	var res []*regexp.Regexp
 	for _, p := range patterns {

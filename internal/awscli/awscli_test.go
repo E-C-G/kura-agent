@@ -238,3 +238,34 @@ func TestParseKeys(t *testing.T) {
 		t.Error("sortie illisible acceptée")
 	}
 }
+
+// Lignes de la CLI sous Windows : elle double la barre après « E: ».
+// Les motifs ancrés à la source doivent reconnaître ces fichiers exclus, sinon un
+// avertissement « Skipping file » compte comme un fichier manquant.
+func TestExcludeMatcherDriveRootDoubleSlash(t *testing.T) {
+	m := excludeMatcher("E:/", []string{"*$RECYCLE.BIN*", "*System Volume Information*", "*~$*", "*.SEM", "CACHE/eyJ*"}, true)
+	for _, p := range []string{
+		`E:\\CACHE\eyJhIjoxLCJiIjoyLCJjIjozfQ.webp`,
+		`E:\\Documents\~$classeur.xlsx`,
+		`E:\\GESTION\SEMA\RESIDENT.SEM`,
+		`E:\\System Volume Information\{3808876b-c176-4e48-b7ae-04046e6cc752}`,
+		`E:\CACHE\eyJautre.webp`,
+	} {
+		if !m(p) {
+			t.Errorf("%s : non reconnu comme exclu", p)
+		}
+	}
+	for _, p := range []string{`E:\\Documents\classeur.xlsx`, `E:\\AUTRE\CACHE\eyJx.webp`} {
+		if m(p) {
+			t.Errorf("%s : exclu à tort", p)
+		}
+	}
+	out := "warning: Skipping file E:\\\\CACHE\\eyJhIjoxfQ.webp. File does not exist.\n" +
+		"warning: Skipping file E:\\\\Documents\\~$classeur.xlsx. File/Directory is not readable.\n" +
+		"warning: Skipping file E:\\\\GESTION\\SEMA\\RESIDENT.SEM. File/Directory is not readable.\n"
+	c := &Counter{Excluded: m}
+	c.Write([]byte(out))
+	if got := c.Counts(); got.Skipped != 0 || got.SkippedExcluded != 3 || len(got.Locked) != 0 {
+		t.Errorf("comptes : %+v", got)
+	}
+}
