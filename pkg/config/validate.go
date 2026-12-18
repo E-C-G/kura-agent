@@ -310,7 +310,7 @@ func (c *Config) Validate(opt ValidateOptions) error {
 		}
 		if l := j.LockedFiles; l != nil {
 			if len(l.Tolerate) == 0 {
-				add(f+".locked_files.tolerate", "au moins un motif (ex. \"OXYGENE/*\", \"*.xlsx\")")
+				add(f+".locked_files.tolerate", "au moins un motif (ex. \"GESTION/*\", \"*.xlsx\")")
 			}
 			for k, p := range l.Tolerate {
 				switch {

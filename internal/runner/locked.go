@@ -17,7 +17,7 @@ import (
 
 // Fichiers verrouillés tolérés (jobs[].locked_files).
 //
-// Une base ouverte par un logiciel (Oxygène, un PST…) ne peut pas être lue pendant la
+// Une base ouverte par un logiciel (logiciel de gestion, PST…) ne peut pas être lue pendant la
 // synchronisation : sans locked_files, le job finit en erreur ou en avertissement chaque
 // soir où le logiciel est resté ouvert, et ces alertes finissent par masquer les vraies.
 // Avec locked_files, un fichier qui correspond à tolerate et que la CLI n'a pas pu

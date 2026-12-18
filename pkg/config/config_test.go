@@ -408,7 +408,7 @@ func TestLockedFiles(t *testing.T) {
 		y := strings.Replace(minimal, "destination: DATA", "destination: DATA\n    locked_files:\n"+block, 1)
 		return Parse([]byte(strings.Replace(y, "%s", "E:/", 1)), LoadOptions{Env: testEnv()})
 	}
-	c, err := parse("      tolerate: [\"OXYGENE/*\", \"*.xlsx\"]\n")
+	c, err := parse("      tolerate: [\"GESTION/*\", \"*.xlsx\"]\n")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +416,7 @@ func TestLockedFiles(t *testing.T) {
 	if l == nil || l.RemindAfter.Duration != 7*24*time.Hour || l.MaxFiles != 500 || len(l.Tolerate) != 2 {
 		t.Fatalf("valeurs par défaut : %+v", l)
 	}
-	c, err = parse("      tolerate: [\"OXYGENE/*\"]\n      remind_after: 3d\n      max_files: 50\n")
+	c, err = parse("      tolerate: [\"GESTION/*\"]\n      remind_after: 3d\n      max_files: 50\n")
 	if err != nil {
 		t.Fatal(err)
 	}
