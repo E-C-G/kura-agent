@@ -115,6 +115,129 @@ func TestManager(t *testing.T) {
 	}
 }
 
+func TestParseVersion(t *testing.T) {
+	for out, want := range map[string]int{
+		"systemd 252 (252.39-1~deb12u1)\n+PAM +AUDIT\n": 252,
+		"systemd 255 (255.4-1ubuntu8.19)\n":             255,
+		"systemd 257 (257.9-1~deb13u1)":                 257,
+	} {
+		if got, err := ParseVersion(out); err != nil || got != want {
+			t.Errorf("%q : %d %v", out, got, err)
+		}
+	}
+	for _, out := range []string{"", "systemctl 252", "systemd deux-cent"} {
+		if _, err := ParseVersion(out); err == nil {
+			t.Errorf("%q accepté", out)
+		}
+	}
+}
+
+// systemd 250 à 253 : pas d'ImportCredential=, une ligne LoadCredentialEncrypted=
+// par secret du coffre dans l'unité complémentaire.
+func TestGenerateWithoutImportCredential(t *testing.T) {
+	s := sched("daily", "22:30")
+	for _, v := range []int{0, 254, 257} {
+		u, err := Generate(s, Params{Command: "/usr/bin/kura-agent", User: "kura-agent", Systemd: v, Credentials: []string{"wasabi"}})
+		if err != nil || !strings.Contains(u.Service, "\nImportCredential=kura.*\n") || u.Credentials != "" {
+			t.Errorf("systemd %d : %v\n%s\n%s", v, err, u.Service, u.Credentials)
+		}
+	}
+	for _, v := range []int{250, 252, 253} {
+		u, err := Generate(s, Params{Command: "/usr/bin/kura-agent", User: "kura-agent", Systemd: v, Credentials: []string{"wasabi", "vw-db"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(u.Service, "ImportCredential=") || strings.Contains(u.Service, "LoadCredential") {
+			t.Errorf("systemd %d : service\n%s", v, u.Service)
+		}
+		if !strings.Contains(u.Service, DropInDir+"/"+DropInName) {
+			t.Errorf("systemd %d : service sans renvoi à l'unité complémentaire", v)
+		}
+		want := "[Service]\n" +
+			"LoadCredentialEncrypted=kura.vw-db:/etc/credstore.encrypted/kura.vw-db\n" +
+			"LoadCredentialEncrypted=kura.wasabi:/etc/credstore.encrypted/kura.wasabi\n"
+		if !strings.HasSuffix(u.Credentials, want) {
+			t.Errorf("systemd %d : unité complémentaire\n%s", v, u.Credentials)
+		}
+	}
+	// Coffre vide : unité complémentaire sans secret, mais présente (SyncCredentials
+	// la tiendra à jour).
+	if u, err := Generate(s, Params{Command: "/usr/bin/kura-agent", User: "kura-agent", Systemd: 252}); err != nil || !strings.HasSuffix(u.Credentials, "[Service]\n") {
+		t.Errorf("coffre vide : %v %q", err, u.Credentials)
+	}
+	if _, err := Generate(s, Params{Command: "/usr/bin/kura-agent", User: "kura-agent", Systemd: 249}); err == nil {
+		t.Error("systemd 249 accepté")
+	}
+	for _, bad := range []string{"wasabi\nExecStartPre=/bin/sh", "../x", "Wasabi", ""} {
+		if _, err := Generate(s, Params{Command: "/usr/bin/kura-agent", User: "kura-agent", Systemd: 252, Credentials: []string{bad}}); err == nil {
+			t.Errorf("secret %q accepté", bad)
+		}
+	}
+}
+
+func TestManagerCredentialsDropIn(t *testing.T) {
+	dir := t.TempDir()
+	var calls []string
+	m := Manager{Dir: dir, Run: func(a ...string) error { calls = append(calls, strings.Join(a, " ")); return nil }}
+	dropIn := filepath.Join(dir, DropInDir, DropInName)
+	read := func() string { b, _ := os.ReadFile(dropIn); return string(b) }
+
+	// Rien d'installé : le coffre peut changer sans rien écrire.
+	if err := m.SyncCredentials([]string{"wasabi"}); err != nil || len(calls) > 0 {
+		t.Fatalf("%v %v", err, calls)
+	}
+	if _, err := os.Stat(dropIn); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("unité complémentaire créée sans installation")
+	}
+
+	first, _ := CredentialsDropIn([]string{"wasabi"})
+	if err := m.Install(Units{Service: "s\n", Timer: "t\n", Credentials: first}); err != nil || read() != first {
+		t.Fatalf("%v %q", err, read())
+	}
+	// Secret ajouté au coffre : liste réécrite, systemd rechargé.
+	calls = nil
+	if err := m.SyncCredentials([]string{"wasabi", "vw-db"}); err != nil || !strings.Contains(read(), "kura.vw-db:") {
+		t.Fatalf("%v %q", err, read())
+	}
+	if got := strings.Join(calls, "; "); got != "daemon-reload" {
+		t.Fatalf("appels : %s", got)
+	}
+	calls = nil
+	if err := m.SyncCredentials([]string{"vw-db", "wasabi"}); err != nil || len(calls) > 0 {
+		t.Fatalf("liste inchangée : %v %v", err, calls)
+	}
+	if err := m.SyncCredentials([]string{"../x"}); err == nil {
+		t.Fatal("nom invalide accepté")
+	}
+
+	// systemd mis à jour (254 ou plus) : install retire l'unité complémentaire.
+	calls = nil
+	if err := m.Install(Units{Service: "s\n", Timer: "t\n"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Dir(dropIn)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("unité complémentaire restée en place")
+	}
+	if !strings.HasPrefix(strings.Join(calls, "; "), "daemon-reload") {
+		t.Fatalf("appels : %v", calls)
+	}
+
+	// Désinstallation : l'unité complémentaire part avec le service ; un autre
+	// complément de l'administrateur reste.
+	m.Install(Units{Service: "s\n", Timer: "t\n", Credentials: first})
+	other := filepath.Join(dir, DropInDir, "admin.conf")
+	os.WriteFile(other, []byte("[Service]\nNice=5\n"), 0o644)
+	if err := m.Remove(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(dropIn); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("unité complémentaire restée après Remove")
+	}
+	if _, err := os.Stat(other); err != nil {
+		t.Fatal("complément de l'administrateur retiré")
+	}
+}
+
 // Les expressions générées, lues par systemd lui-même (systemd-analyze calendar),
 // donnent les mêmes déclenchements que la tâche Windows (schedtask.Next).
 func TestSameRunsAsWindows(t *testing.T) {

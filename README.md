@@ -30,7 +30,7 @@ Commandes disponibles : `run`, `validate`, `status`, `credentials`, `import`, `i
 
 ## Systèmes pris en charge
 
-Windows (10, 11, Server) et Linux (Ubuntu 24.04 ; Fedora ensuite) ; macOS (13 Ventura ou plus
+Windows (10, 11, Server) et Linux (Ubuntu 24.04, Debian 12 ; Fedora ensuite) ; macOS (13 Ventura ou plus
 récent, Apple silicon et Intel) est en cours : chaque release en contient les archives
 (`kura-agent_<version>_darwin_amd64.tar.gz` pour Intel, `darwin_arm64` pour Apple silicon), non
 signées, pour essai (`xattr -d com.apple.quarantine kura-agent` après téléchargement). Le cœur de l'agent (configuration, garde-fou, synchronisation, bilan,
@@ -63,7 +63,7 @@ kura-agent install : non pris en charge sous freebsd dans cette version (manque 
 planification, coffre des secrets, installation de la CLI AWS).
 ```
 
-### Installer sous Linux (Ubuntu 24.04)
+### Installer sous Linux (Ubuntu 24.04, Debian 12)
 
 Le paquet Debian de la release (`kura-agent_<version>_amd64.deb`, ou `arm64`) installe
 l'exécutable dans `/usr/bin` et crée le compte de service ; il ne configure rien :
@@ -73,12 +73,12 @@ sudo apt install ./kura-agent_0.7.0_amd64.deb
 sudo kura-agent install --package <fichier>.kura   # ou --config config.yaml
 ```
 
-Le paquet dépend de `systemd` (254 ou plus récent, pour `ImportCredential`), `gpgv` et
-`ca-certificates` ; exemple de configuration dans `/usr/share/doc/kura-agent/examples/config.yaml`.
+Le paquet dépend de `systemd` (250 ou plus récent), `gpgv` et `ca-certificates` ; exemple de configuration dans `/usr/share/doc/kura-agent/examples/config.yaml`.
 `apt remove` retire aussi le timer et le service (`kura-agent uninstall`) ; `apt purge` efface en
 plus configuration, état, journaux et secrets `kura.*` (le compte `kura-agent` reste). Construction :
 `make deb` (ou `scripts/build-deb.sh VERSION ARCH BINAIRE DOSSIER`) ; la CI installe le paquet sur
-un vrai Ubuntu, le met en place (compte, timer) puis le purge à chaque commit.
+un vrai Ubuntu, le met en place (compte, timer) puis le purge à chaque commit ; elle l'installe
+aussi sous Debian 12 et y fait relire les unités générées par `systemd-analyze verify` (systemd 252).
 
 `install` (rejouable, comme sous Windows) :
 
@@ -92,7 +92,11 @@ un vrai Ubuntu, le met en place (compte, timer) puis le purge à chaque commit.
 6. demande les secrets manquants, lance `validate` sur la nouvelle configuration et s'arrête là en
    cas d'échec (configuration en place inchangée) ;
 7. installe la configuration dans `/etc/kura/config.yaml` (ancienne version gardée en `.bak`) ;
-8. écrit `kura-sync.service` et `kura-sync.timer`, puis active le timer.
+8. écrit `kura-sync.service` et `kura-sync.timer` (et, avec systemd 250 à 253, l'unité
+   complémentaire des secrets, voir plus bas), puis active le timer.
+
+`install` lit la version de systemd (`systemctl --version`) et refuse, avant toute modification,
+un systemd plus ancien que 250.
 
 Ensuite : `sudo systemctl start kura-sync.service` (une vraie exécution, comme planifiée),
 `kura-agent status`, `systemctl list-timers kura-sync.timer`, `journalctl -u kura-sync.service`.
@@ -116,7 +120,26 @@ Sous Linux, chaque secret est chiffré par `systemd-creds` (clé de la machine, 
 existe) dans `/etc/credstore.encrypted/kura.<nom>`, réservé à root ; le nom est inscrit dans le
 chiffré, un fichier renommé est refusé. Le service ne lit jamais ces fichiers : systemd les lui
 déchiffre au démarrage (`ImportCredential=kura.*`) dans `$CREDENTIALS_DIRECTORY`, lisible par lui
-seul. Les commandes lancées avec `sudo` (`credentials`, `import`, `validate`) les déchiffrent
+seul.
+
+`ImportCredential=` n'existe qu'à partir de systemd 254. De 250 à 253 (Debian 12 : systemd 252),
+`install` écrit à la place l'unité complémentaire
+`/etc/systemd/system/kura-sync.service.d/kura-credentials.conf`, une ligne par secret du coffre :
+
+```ini
+[Service]
+LoadCredentialEncrypted=kura.wasabi:/etc/credstore.encrypted/kura.wasabi
+LoadCredentialEncrypted=kura.vw-db:/etc/credstore.encrypted/kura.vw-db
+```
+
+Les secrets arrivent au même endroit (`$CREDENTIALS_DIRECTORY/kura.<nom>`) et le service reçoit,
+comme avec `ImportCredential=kura.*`, tous les secrets `kura.*` du coffre. systemd refuse de
+démarrer un service dont un secret déclaré manque : la liste suit donc le coffre, pas la
+configuration, et chaque enregistrement ou suppression (`credentials set`, `set-aws`, `delete`,
+`import`, `install`, `config apply`) la réécrit et recharge systemd. Après une mise à niveau vers
+systemd 254 ou plus, le prochain `install` (ou `config apply` qui change la planification)
+revient à `ImportCredential=` et retire l'unité complémentaire ; d'ici là, elle continue de
+fonctionner. `uninstall` la retire avec le service. Les commandes lancées avec `sudo` (`credentials`, `import`, `validate`) les déchiffrent
 elles-mêmes. Le compte de service `kura-agent` (système, sans mot de passe ni shell, dossier
 `/var/lib/kura`) est créé par `systemd-sysusers` s'il manque.
 
@@ -165,7 +188,9 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
 
 - Linux : `go.mod`/`go.sum` à jour, `gofmt`, `go vet` pour Linux et Windows, tests avec détection de
   concurrence, puis `kura-agent.exe` conservé 14 jours comme artefact du build ;
-- Windows : tests sur un vrai Windows (verrou, chemins, remplacement de fichiers) et lancement du binaire.
+- Windows : tests sur un vrai Windows (verrou, chemins, remplacement de fichiers) et lancement du binaire ;
+- Debian 12 : unités générées relues par `systemd-analyze verify` avec systemd 252 (secrets déclarés
+  un par un), paquet deb installé puis purgé.
 
 **Publication** (`.github/workflows/release.yml`), déclenchée par un tag. Le plus simple :
 Actions › *Nouvelle version* › *Run workflow* sur `main`, avec la version (ex. `0.21.0`). Ce
@@ -1326,9 +1351,9 @@ internal/report/    bilan vers healthchecks ou webhook
 internal/ipc/       dialogue run ↔ icône : messages JSON, canal nommé par session
 internal/tray/      icône : modèle d'affichage (portable), interface Win32, éditeur de configuration
 internal/confedit/  modification de la configuration : différences, secrets en clair, copies .bak, champs changés
-internal/creds/     coffre de secrets (DPAPI sous Windows)
+internal/creds/     coffre de secrets (DPAPI sous Windows, systemd-creds sous Linux, trousseau sous macOS)
 internal/platform/  fonctions dépendantes du système : ce qui est écrit pour chacun, « non pris en charge »
-internal/systemd/   planification Linux : kura-sync.service et kura-sync.timer, systemctl
+internal/systemd/   planification Linux : kura-sync.service et kura-sync.timer, secrets du service (ImportCredential ou, avant systemd 254, LoadCredentialEncrypted), systemctl
 internal/setup/     ACL, copie des fichiers, icône au démarrage, ancien compte svc-kura (install)
 internal/awsinstall/ CLI AWS absente : MSI fourni ou téléchargé, signature Amazon vérifiée, msiexec
 internal/schedtask/ tâches \Kura\Sync et \Kura\Restore : XML du Planificateur, schtasks

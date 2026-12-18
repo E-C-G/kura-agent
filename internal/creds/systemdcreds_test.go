@@ -90,3 +90,32 @@ func TestRealSystemdCreds(t *testing.T) {
 		t.Fatalf("%q %v", v, err)
 	}
 }
+
+// OnChange : la liste des secrets suit chaque enregistrement et chaque suppression
+// (unité du service sous systemd 250 à 253) ; un échec est signalé, le secret
+// restant écrit.
+func TestOnChange(t *testing.T) {
+	var lists []string
+	s := linuxStore(t.TempDir(), "").OnChange(func(names []string) error {
+		lists = append(lists, strings.Join(names, ","))
+		return nil
+	})
+	s.Set("wasabi", "AKID:secret")
+	s.Set("vw-db", "mot-de-passe")
+	s.Delete("wasabi")
+	if got := strings.Join(lists, " | "); got != "wasabi | vw-db,wasabi | vw-db" {
+		t.Fatalf("listes : %s", got)
+	}
+	if err := s.Set("../x", "v"); err == nil || len(lists) != 3 {
+		t.Fatalf("nom invalide : %v %v", err, lists)
+	}
+
+	failing := s.OnChange(func([]string) error { return errors.New("daemon-reload refusé") })
+	err := failing.Set("hc-url", "https://hc-ping.com/x")
+	if err == nil || !strings.Contains(err.Error(), "daemon-reload refusé") || !strings.Contains(err.Error(), "hc-url") {
+		t.Fatalf("échec non signalé : %v", err)
+	}
+	if v, err := s.Get("hc-url"); err != nil || v != "https://hc-ping.com/x" {
+		t.Fatalf("secret non écrit : %q %v", v, err)
+	}
+}

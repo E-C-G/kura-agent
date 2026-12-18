@@ -9,7 +9,8 @@
 // Sous Linux (System), chaque secret est chiffré par systemd-creds (clé de la machine,
 // et puce TPM si elle existe) dans /etc/credstore.encrypted/kura.<nom>. Le service
 // kura-sync, qui tourne sous le compte kura-agent, ne lit jamais ces fichiers : systemd
-// les lui déchiffre au démarrage (ImportCredential=kura.*) dans $CREDENTIALS_DIRECTORY.
+// les lui déchiffre au démarrage (ImportCredential=kura.*, ou une ligne
+// LoadCredentialEncrypted= par secret avant systemd 254) dans $CREDENTIALS_DIRECTORY.
 // Les commandes lancées avec sudo les déchiffrent elles-mêmes.
 //
 // Ailleurs, et avec KURA_DEV=1 (développement uniquement), le secret est stocké en
@@ -45,6 +46,31 @@ type Store struct {
 	// serviceDir : secrets déjà déchiffrés par systemd pour le service
 	// ($CREDENTIALS_DIRECTORY), lus en priorité.
 	serviceDir string
+	// onChange : appelé avec la liste des secrets après chaque Set ou Delete réussi.
+	onChange func(names []string) error
+}
+
+// OnChange renvoie le même coffre, qui appelle fn avec la liste des secrets après
+// chaque enregistrement ou suppression (Linux, systemd 250 à 253 : unité du service
+// réécrite, un secret par ligne).
+func (s Store) OnChange(fn func(names []string) error) Store {
+	s.onChange = fn
+	return s
+}
+
+// changed prévient onChange ; le secret est déjà écrit ou supprimé.
+func (s Store) changed(name string) error {
+	if s.onChange == nil {
+		return nil
+	}
+	names, err := s.List()
+	if err == nil {
+		err = s.onChange(names)
+	}
+	if err != nil {
+		return fmt.Errorf("coffre modifié (%q), mais secrets du service non mis à jour : %w", name, err)
+	}
+	return nil
 }
 
 // cipher chiffre un secret ; name est le nom complet du fichier (vérifié au
@@ -114,7 +140,10 @@ func (s Store) Set(name, value string) error {
 	if err := os.WriteFile(tmp, enc, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, p)
+	if err := os.Rename(tmp, p); err != nil {
+		return err
+	}
+	return s.changed(name)
 }
 
 // Get relit un secret.
@@ -152,7 +181,7 @@ func (s Store) Delete(name string) error {
 	if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return nil
+	return s.changed(name)
 }
 
 // List renvoie les noms des secrets enregistrés, sans leur valeur.

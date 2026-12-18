@@ -71,6 +71,8 @@ type system struct {
 	ensureAccount func() (created bool, err error)
 	installTimer  func(systemd.Units) error
 	removeBinary  func() (string, error)
+	// systemdVersion : version de systemd (250 à 253 : secrets déclarés un par un).
+	systemdVersion func() (int, error)
 
 	// macOS : démons launchd sous root, exécutable dans /usr/local/bin, clé du coffre
 	// dans le trousseau Système (retirée par uninstall --purge).
@@ -133,6 +135,7 @@ func realSystem() system {
 		sys.linux = true
 		sys.ensureAccount = setup.EnsureServiceAccount
 		sys.installTimer = timers.Install
+		sys.systemdVersion = systemd.Version
 		sys.deleteTask = timers.Remove
 		sys.removeBinary = setup.RemoveBinary
 		// /var/lib/kura appartient au compte du service : le travail de la CLI AWS se
@@ -313,6 +316,13 @@ func install(sys system, opt installOptions) int {
 	}
 
 	if sys.linux {
+		// Avant toute modification : un systemd trop ancien ne pourrait pas donner
+		// les secrets au service.
+		if v, err := sys.systemdVersion(); err != nil {
+			return fail(exitInstallFailed, "%v", err)
+		} else if v < systemd.MinVersion {
+			return fail(exitInstallFailed, "systemd %d trop ancien, %d ou plus récent requis (LoadCredentialEncrypted=)", v, systemd.MinVersion)
+		}
 		created, err := sys.ensureAccount()
 		if err != nil {
 			return fail(exitInstallFailed, "compte %s : %v", setup.ServiceAccount, err)
@@ -628,12 +638,32 @@ func installLinuxTimer(sys system, cfg *config.Config, exe string, step func(str
 		}
 		step("socket Docker : groupe docker donné au seul service %s (gel des conteneurs ; équivaut aux droits root)", systemd.ServiceName)
 	}
-	units, err := systemd.Generate(cfg.Schedule, systemd.Params{Command: exe, User: setup.ServiceAccount, Docker: withDocker})
+	version, err := sys.systemdVersion()
+	if err != nil {
+		return fail(exitInstallFailed, "planification : %v", err)
+	}
+	if version < systemd.MinVersion {
+		return fail(exitInstallFailed, "planification : systemd %d trop ancien, %d ou plus récent requis", version, systemd.MinVersion)
+	}
+	params := systemd.Params{Command: exe, User: setup.ServiceAccount, Docker: withDocker, Systemd: version}
+	if systemd.LoadsCredentials(version) {
+		// Sans ImportCredential= : un secret par ligne, ceux du coffre (un secret
+		// déclaré mais absent empêcherait le service de démarrer). Le coffre tient
+		// ensuite la liste à jour (vault, SyncCredentials).
+		if params.Credentials, err = sys.vault.List(); err != nil {
+			return fail(exitInstallFailed, "coffre %s : %v", sys.vault.Dir, err)
+		}
+	}
+	units, err := systemd.Generate(cfg.Schedule, params)
 	if err != nil {
 		return fail(exitInstallConfig, "planification : %v", err)
 	}
 	if err := sys.installTimer(units); err != nil {
 		return fail(exitInstallFailed, "planification : %v", err)
+	}
+	if systemd.LoadsCredentials(version) {
+		step("systemd %d (sans ImportCredential=) : %d secret(s) du coffre déclaré(s) un par un dans %s/%s",
+			version, len(params.Credentials), systemd.DropInDir, systemd.DropInName)
 	}
 	step("timer %s actif : %s, compte %s", systemd.TimerName, describeSchedule(cfg.Schedule), setup.ServiceAccount)
 	return exitInstallOK

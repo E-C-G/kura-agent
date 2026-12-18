@@ -15,10 +15,20 @@
 // run_if_missed devient Persistent=true (rattrapage au démarrage suivant) ;
 // max_duration + 15 min devient la limite de systemd, l'agent s'arrêtant lui-même à
 // max_duration. La génération ne dépend pas de Linux : elle se teste partout.
+//
+// Secrets : avec systemd 254 ou plus récent, ImportCredential=kura.* donne au service
+// tous les secrets de Kura du coffre. De systemd 250 à 253 (Debian 12), cette
+// directive n'existe pas : une unité complémentaire (CredentialsDropIn) déclare une
+// ligne LoadCredentialEncrypted= par secret du coffre, réécrite à chaque changement
+// du coffre (SyncCredentials). Les secrets arrivent au même endroit
+// ($CREDENTIALS_DIRECTORY/kura.<nom>) dans les deux cas.
 package systemd
 
 import (
 	"fmt"
+	"regexp"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -33,6 +43,20 @@ const (
 	UnitDir = "/etc/systemd/system"
 	// Margin s'ajoute à schedule.max_duration (comme sous Windows).
 	Margin = 15 * time.Minute
+
+	// MinVersion : plus ancien systemd pris en charge (LoadCredentialEncrypted,
+	// systemd-creds --name).
+	MinVersion = 250
+	// ImportCredentialVersion : premier systemd qui connaît ImportCredential=.
+	ImportCredentialVersion = 254
+	// DropInDir et DropInName : unité complémentaire des secrets (systemd 250 à 253),
+	// dans UnitDir.
+	DropInDir  = ServiceName + ".d"
+	DropInName = "kura-credentials.conf"
+	// CredstoreDir et CredentialPrefix : emplacement et préfixe des secrets chiffrés,
+	// les mêmes que ceux du coffre Linux (internal/creds).
+	CredstoreDir     = "/etc/credstore.encrypted"
+	CredentialPrefix = "kura."
 )
 
 // Params complète la planification de la configuration.
@@ -42,11 +66,76 @@ type Params struct {
 	// Docker : le service rejoint le groupe docker (socket de l'API), pour geler les
 	// conteneurs d'une préparation docker_volume. Le compte, lui, n'y est jamais ajouté.
 	Docker bool
+	// Systemd : version de systemd de la machine (0 : récente, ImportCredential).
+	// Avant ImportCredentialVersion, les secrets passent par Units.Credentials.
+	Systemd int
+	// Credentials : noms des secrets du coffre (sans le préfixe kura.), utilisés
+	// seulement avant ImportCredentialVersion.
+	Credentials []string
 }
 
-// Units : contenu des deux fichiers d'unité.
+// Units : contenu des fichiers d'unité. Credentials : unité complémentaire des
+// secrets (DropInDir/DropInName) pour systemd 250 à 253 ; vide avec un systemd plus
+// récent, et alors retirée si elle existe.
 type Units struct {
 	Service, Timer string
+	Credentials    string
+}
+
+// LoadsCredentials indique si cette version de systemd reçoit les secrets par
+// l'unité complémentaire (LoadCredentialEncrypted) plutôt que par ImportCredential.
+func LoadsCredentials(version int) bool {
+	return version != 0 && version < ImportCredentialVersion
+}
+
+var versionLine = regexp.MustCompile(`^systemd ([0-9]+)\b`)
+
+// ParseVersion lit le numéro de version dans la sortie de « systemctl --version »
+// (première ligne « systemd 252 (252.39-1~deb12u1) »).
+func ParseVersion(out string) (int, error) {
+	first, _, _ := strings.Cut(strings.TrimSpace(out), "\n")
+	m := versionLine.FindStringSubmatch(strings.TrimSpace(first))
+	if m == nil {
+		return 0, fmt.Errorf("version de systemd illisible : %q", first)
+	}
+	return strconv.Atoi(m[1])
+}
+
+var credentialName = regexp.MustCompile(`^[a-z0-9-]+$`)
+
+// CredentialsDropIn renvoie l'unité complémentaire qui déclare chaque secret du
+// coffre (noms sans le préfixe kura.) : une ligne LoadCredentialEncrypted= par
+// fichier existant. systemd refuse de démarrer un service dont un secret déclaré
+// manque : la liste vient du coffre, pas de la configuration.
+func CredentialsDropIn(names []string) (string, error) {
+	sorted := append([]string(nil), names...)
+	sort.Strings(sorted)
+	var b strings.Builder
+	b.WriteString(`# Géré par kura-agent (install, config apply, credentials, import) : ne pas modifier à la main.
+# systemd 250 à 253 n'a pas ImportCredential= : un secret du coffre par ligne,
+# déchiffré par systemd dans $CREDENTIALS_DIRECTORY, lisible par ce service seul.
+[Service]
+`)
+	for _, n := range sorted {
+		if !credentialName.MatchString(n) {
+			return "", fmt.Errorf("nom de secret %q invalide", n)
+		}
+		id := CredentialPrefix + n
+		fmt.Fprintf(&b, "LoadCredentialEncrypted=%s:%s/%s\n", id, CredstoreDir, id)
+	}
+	return b.String(), nil
+}
+
+// credentialsLines : lignes du service qui donnent les secrets.
+func credentialsLines(version int) string {
+	if LoadsCredentials(version) {
+		return "# Secrets : /etc/credstore.encrypted/kura.*, déclarés un par un dans\n" +
+			"# " + DropInDir + "/" + DropInName + " (systemd " + strconv.Itoa(version) + ", antérieur à ImportCredential),\n" +
+			"# déchiffrés par systemd dans $CREDENTIALS_DIRECTORY, lisibles par ce service seul.\n"
+	}
+	return "# Secrets : /etc/credstore.encrypted/kura.*, déchiffrés par systemd dans\n" +
+		"# $CREDENTIALS_DIRECTORY, lisibles par ce service seul.\n" +
+		"ImportCredential=kura.*\n"
 }
 
 var calendarDays = map[string]string{"mon": "Mon", "tue": "Tue", "wed": "Wed", "thu": "Thu", "fri": "Fri", "sat": "Sat", "sun": "Sun"}
@@ -154,9 +243,18 @@ func Generate(s config.Schedule, p Params) (Units, error) {
 	if p.User == "" || strings.ContainsAny(p.User, " \t\n\"'\\$%:/") {
 		return Units{}, fmt.Errorf("compte d'exécution invalide : %q", p.User)
 	}
+	if p.Systemd != 0 && p.Systemd < MinVersion {
+		return Units{}, fmt.Errorf("systemd %d trop ancien : %d ou plus récent requis", p.Systemd, MinVersion)
+	}
 	cals, err := OnCalendar(s)
 	if err != nil {
 		return Units{}, err
+	}
+	var dropIn string
+	if LoadsCredentials(p.Systemd) {
+		if dropIn, err = CredentialsDropIn(p.Credentials); err != nil {
+			return Units{}, err
+		}
 	}
 	limit := s.MaxDuration.Duration
 	if limit <= 0 {
@@ -180,10 +278,7 @@ TimeoutStartSec=%d
 User=%s
 Group=%s
 %sEnvironment=HOME=/var/lib/kura
-# Secrets : /etc/credstore.encrypted/kura.*, déchiffrés par systemd dans
-# $CREDENTIALS_DIRECTORY, lisibles par ce service seul.
-ImportCredential=kura.*
-# Lecture de tout le disque, sans écriture : capacité transmise à aws.
+%s# Lecture de tout le disque, sans écriture : capacité transmise à aws.
 AmbientCapabilities=CAP_DAC_READ_SEARCH
 CapabilityBoundingSet=CAP_DAC_READ_SEARCH
 NoNewPrivileges=yes
@@ -200,7 +295,7 @@ ProtectHome=read-only
 PrivateTmp=yes
 Nice=10
 IOSchedulingClass=idle
-`, p.Command, int((limit + Margin).Seconds()), p.User, p.User, dockerGroup(p.Docker))
+`, p.Command, int((limit + Margin).Seconds()), p.User, p.User, dockerGroup(p.Docker), credentialsLines(p.Systemd))
 
 	var tim strings.Builder
 	tim.WriteString(`# Géré par kura-agent install / uninstall : ne pas modifier à la main.
@@ -213,7 +308,7 @@ Unit=` + ServiceName + "\n")
 		tim.WriteString("OnCalendar=" + c + "\n")
 	}
 	fmt.Fprintf(&tim, "Persistent=%s\nAccuracySec=1min\n\n[Install]\nWantedBy=timers.target\n", yesNo(s.RunIfMissed))
-	return Units{Service: svc.String(), Timer: tim.String()}, nil
+	return Units{Service: svc.String(), Timer: tim.String(), Credentials: dropIn}, nil
 }
 
 func yesNo(b bool) string {

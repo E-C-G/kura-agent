@@ -28,7 +28,7 @@ Version: $debver
 Architecture: $arch
 Maintainer: E-C-G <kura-agent@users.noreply.github.com>
 Installed-Size: $size
-Depends: systemd (>= 254), gpgv, ca-certificates
+Depends: systemd (>= 250), gpgv, ca-certificates
 Section: admin
 Priority: optional
 Homepage: https://github.com/E-C-G/kura-agent

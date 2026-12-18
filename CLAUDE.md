@@ -1,7 +1,7 @@
 # CLAUDE.md — kura-agent
 
 Agent de sauvegarde planifiée vers un bucket S3 (Wasabi), écrit en Go, pour Windows, Linux
-(Ubuntu) et macOS. Il enveloppe `aws s3 sync` avec un garde-fou contre les suppressions massives,
+(Ubuntu, Debian 12) et macOS. Il enveloppe `aws s3 sync` avec un garde-fou contre les suppressions massives,
 lance des préparations avant les jobs (archive zip, exports de bases, volumes Docker, chiffrement
 gpg/age), garde les secrets dans un coffre système, envoie un bilan (healthchecks.io ou webhook),
 restaure depuis le bucket et se met à jour seul. Une icône par session de l'utilisateur existe
@@ -78,7 +78,9 @@ le code `*_windows.go` ne se teste pas ici.
 - **Aucun secret en clair.** Clés AWS, jetons, mots de passe des bases : seulement
   `credential:<nom>` (`validate.go`, `TestCredentialRefs`, `TestPlainSecrets`). Coffre :
   DPAPI machine (Windows), systemd-creds dans `/etc/credstore.encrypted/kura.<nom>` importés par
-  `ImportCredential=kura.*` (Linux, `internal/creds/systemdcreds.go`). Chiffrement : clés publiques
+  `ImportCredential=kura.*`, ou avant systemd 254 (Debian 12) déclarés un par un dans
+  `kura-sync.service.d/kura-credentials.conf`, réécrit à chaque changement du coffre
+  (`creds.Store.OnChange`, `systemd.SyncCredentials`) (Linux, `internal/creds/systemdcreds.go`). Chiffrement : clés publiques
   seulement, une clé privée gpg ou age est refusée (`pkg/config/encryption.go`). Le journal ne contient jamais
   l'environnement AWS (`TestAWSEnvReachesEveryCallButNotTheLogs`) ; la restauration depuis
   l'icône ne sert jamais les secrets de l'agent (`TestServeNeverServesAgentSecrets`).
