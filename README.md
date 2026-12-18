@@ -571,6 +571,8 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
 
 - `success` est vrai quand tous les jobs configurés ont tourné sans erreur ; `partial` quand
   l'exécution a été lancée avec `--job`.
+- `locked` (seulement s'il y en a) : fichiers verrouillés tolérés (`locked_files`) pas encore
+  sauvegardés.
 - `prepares` (seulement si des préparations ont tourné) : `id`, `type`, `result`, `files`, `size`
   (octets), `message`.
 - Avec `token` seul, l'en-tête `X-Kura-Token` porte le jeton. Avec `hmac: true`, le jeton ne
@@ -698,7 +700,8 @@ Le format est défini dans `pkg/pack`, importé par la console : un seul code fa
      `max_delete_ratio`) pour ce job et cette exécution. Il ne lève jamais `min_source_files` : une
      source vide ou démontée ne se force pas ; si c'est voulu, baisser le seuil dans la configuration.
 4. Lance `aws s3 sync` ; en cas d'erreur passagère (codes 1, 254, 255), 2 nouvelles tentatives à 5 min
-   d'intervalle, chacune précédée du contrôle du point 3.
+   d'intervalle, chacune précédée du contrôle du point 3. Un job avec `locked_files` dont seuls
+   des fichiers verrouillés tolérés ont manqué n'est pas retenté (voir « Fichiers verrouillés »).
 5. Écrit `status.json`, ajoute une ligne à `history.jsonl` (500 dernières), purge les journaux de plus
    de `retention_days`.
 
@@ -715,6 +718,44 @@ durée d'une nuit dans `run.log` et ajuster `max_duration`.
 
 La déconnexion d'un utilisateur du serveur n'interrompt pas la sauvegarde ; Ctrl+C l'annule (code 6).
 Dépasser `max_duration` termine l'exécution en erreur (code 2).
+
+### Fichiers verrouillés (`locked_files`)
+
+Un logiciel qui garde ses fichiers ouverts en exclusif (base de gestion sur un serveur TSE,
+classeur Excel ouvert) empêche la CLI de les lire : `upload failed: … AWS_ERROR_NO_PERMISSION`
+(erreur d'ouverture **sur la machine**, pas un refus du bucket) ou `Skipping file … not
+readable`. Sans réglage, le job finit en erreur (code 1 de la CLI, retenté deux fois) ou en
+avertissement chaque soir où le logiciel est resté ouvert, et ces alertes masquent les vraies.
+
+```yaml
+  - id: data
+    source: "E:/"
+    destination: DATA
+    locked_files:
+      tolerate: ["OXYGENE/*", "*.xlsx"]   # motifs relatifs à la source, comme exclude
+      remind_after: 7d                    # défaut 7d (« 168h » aussi accepté)
+      max_files: 500                      # défaut 500
+```
+
+- Un fichier qui correspond à `tolerate` et que la CLI n'a pas pu **ouvrir sur la machine**
+  ne compte pas : si rien d'autre n'a manqué, le job est OK, sans nouvelle tentative. Le
+  message du job donne le nombre de fichiers tolérés ; le journal du job, leurs noms.
+- Chaque fichier toléré est noté dans `locked.json` (dossier des données) avec la date du
+  premier échec, jusqu'à ce qu'une synchronisation menée à son terme ne le trouve plus
+  verrouillé (envoyé, ou inchangé depuis sa dernière copie).
+- Au premier échec, l'agent vérifie qu'une copie existe dans le bucket (une liste
+  `list-objects-v2` par dossier, droit `s3:ListBucket` de la clé du poste). **Aucune copie :
+  avertissement tout de suite**, chaque soir, jusqu'à ce que le fichier parte. Si la liste
+  échoue, la question reste ouverte pour l'exécution suivante.
+- Un fichier toujours verrouillé `remind_after` après son premier échec met le job en
+  **avertissement** (notification et bilan), chaque soir, jusqu'à ce qu'il parte.
+- Jamais tolérés : un fichier verrouillé hors des motifs, un refus du bucket (`An error
+  occurred (AccessDenied)…`), une erreur réseau, un fichier introuvable (nom trop long, lien
+  cassé), et plus de `max_files` fichiers verrouillés d'un coup (erreur : verrouillage
+  anormal). `tolerate: ["*"]` est refusé.
+- La copie d'un logiciel ouvert pendant la sauvegarde peut mélanger des fichiers de dates
+  différentes (ceux qu'il ne tient pas en exclusif partent, les autres non). `locked_files`
+  évite les fausses alertes ; il ne remplace pas une copie faite logiciel fermé.
 
 ### Sommes de contrôle et Wasabi
 
@@ -1223,7 +1264,7 @@ jobs, clé absente · 4 refusé (droits, options, destination, confirmation, esp
 | Code | Signification |
 | --- | --- |
 | 0 | Tous les jobs OK |
-| 1 | Avertissement (fichiers ignorés car verrouillés, job sauté car Outlook ouvert) |
+| 1 | Avertissement (fichiers ignorés car verrouillés, job sauté car Outlook ouvert, fichier verrouillé toléré sans copie ou en retard) |
 | 2 | Au moins un job en erreur |
 | 3 | Configuration invalide ou AWS CLI introuvable |
 | 4 | Une exécution est déjà en cours |
@@ -1245,6 +1286,7 @@ C:\ProgramData\Kura\
 ├── history.jsonl            une ligne par exécution
 ├── suspend.json             suspension en cours (kura-agent suspend)
 ├── restore.json             dernière restauration (kura-agent status)
+├── locked.json              fichiers verrouillés tolérés (locked_files), suivis jusqu'à leur envoi
 ├── docker-paused.json       conteneurs gelés par la préparation en cours (Linux, docker_volume)
 ├── credentials\             secrets chiffrés (administrateurs seulement)
 ├── staging\                 préparations (archives) le temps d'une exécution, vidée à la fin
@@ -1275,7 +1317,7 @@ internal/guard/     comptage des sources, seuils du garde-fou
 internal/procs/     recherche et arrêt de processus toutes sessions
 internal/execx/     lancement d'aws.exe sans fenêtre, arrêt garanti
 internal/lock/      verrou d'exécution (run.lock)
-internal/state/     status.json, history.jsonl
+internal/state/     status.json, history.jsonl, locked.json
 internal/report/    bilan vers healthchecks ou webhook
 internal/ipc/       dialogue run ↔ icône : messages JSON, canal nommé par session
 internal/tray/      icône : modèle d'affichage (portable), interface Win32, éditeur de configuration
