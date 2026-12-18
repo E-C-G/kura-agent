@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 
@@ -213,6 +214,10 @@ type Job struct {
 	Exclude          []string `yaml:"exclude"`
 	Guard            *Guard   `yaml:"guard"`
 	DependsOnPreTask string   `yaml:"depends_on_pre_task"`
+	// LockedFiles : fichiers que la synchronisation peut trouver verrouillés (base
+	// ouverte par un logiciel…) sans mettre le job en échec ; nil : tout fichier
+	// verrouillé compte comme aujourd'hui.
+	LockedFiles *LockedFiles `yaml:"locked_files"`
 
 	// Prepare : id de la préparation dont le job envoie le résultat (source
 	// ${STAGING:<id>}) ; vide pour un job ordinaire. Rempli par Expand.
@@ -241,6 +246,26 @@ type Guard struct {
 	MaxDeletes     int     `yaml:"max_deletes"`      // 0 = pas de plafond absolu
 	MaxDeleteRatio float64 `yaml:"max_delete_ratio"` // 0 = pas de plafond relatif
 }
+
+// LockedFiles tolère des fichiers verrouillés : un fichier qui correspond à Tolerate
+// et que aws n'a pas pu ouvrir localement ne met pas le job en échec ; il est suivi
+// jusqu'à ce qu'il parte, avec un rappel passé RemindAfter et une alerte immédiate
+// s'il n'a aucune copie dans le bucket.
+type LockedFiles struct {
+	// Tolerate : motifs à la manière de --exclude, relatifs à la source (GESTION/*, *.xlsx).
+	Tolerate []string `yaml:"tolerate"`
+	// RemindAfter : délai au-delà duquel un fichier toujours pas sauvegardé met le job en
+	// avertissement ; défaut 7 jours.
+	RemindAfter Duration `yaml:"remind_after"`
+	// MaxFiles : au-delà, le job est en erreur (verrouillage anormal) ; défaut 500.
+	MaxFiles int `yaml:"max_files"`
+}
+
+// Valeurs par défaut de LockedFiles.
+const (
+	DefaultLockedRemindAfter = 7 * 24 * time.Hour
+	DefaultLockedMaxFiles    = 500
+)
 
 // Tray liste les comptes qui reçoivent l'icône et ceux qui peuvent lancer la tâche.
 type Tray struct {
@@ -351,8 +376,20 @@ type Logging struct {
 	RetentionDays int    `yaml:"retention_days"`
 }
 
-// Duration accepte "90s", "6h", "1h30m" dans le YAML.
+// Duration accepte "90s", "6h", "1h30m" dans le YAML, et un nombre entier de jours ("7d").
 type Duration struct{ time.Duration }
+
+// parseDuration : time.ParseDuration, plus les jours entiers ("7d").
+func parseDuration(s string) (time.Duration, error) {
+	if n, ok := strings.CutSuffix(s, "d"); ok && n != "" {
+		days, err := strconv.Atoi(n)
+		if err != nil || days < 0 || days > 3650 {
+			return 0, fmt.Errorf("nombre de jours invalide")
+		}
+		return time.Duration(days) * 24 * time.Hour, nil
+	}
+	return time.ParseDuration(s)
+}
 
 // UnmarshalYAML implémente yaml.Unmarshaler.
 func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
@@ -360,9 +397,9 @@ func (d *Duration) UnmarshalYAML(n *yaml.Node) error {
 	if err := n.Decode(&s); err != nil {
 		return fmt.Errorf("ligne %d : durée attendue (ex. 90s, 6h)", n.Line)
 	}
-	v, err := time.ParseDuration(s)
+	v, err := parseDuration(s)
 	if err != nil {
-		return fmt.Errorf("ligne %d : durée invalide %q (ex. 90s, 6h)", n.Line, s)
+		return fmt.Errorf("ligne %d : durée invalide %q (ex. 90s, 6h, 7d)", n.Line, s)
 	}
 	d.Duration = v
 	return nil
@@ -508,6 +545,14 @@ func (c *Config) ApplyDefaults() {
 			// Même avec une section guard partielle (ex. seulement max_deletes),
 			// une source vide ne doit jamais passer.
 			j.Guard.MinSourceFiles = 1
+		}
+		if l := j.LockedFiles; l != nil {
+			if l.RemindAfter.Duration == 0 {
+				l.RemindAfter.Duration = DefaultLockedRemindAfter
+			}
+			if l.MaxFiles == 0 {
+				l.MaxFiles = DefaultLockedMaxFiles
+			}
 		}
 	}
 	if w := c.Notify.Webhook; w != nil && w.URL != "" && c.Notify.Report == nil {

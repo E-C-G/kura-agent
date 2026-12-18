@@ -402,3 +402,50 @@ func TestTrailingCommentDocumentAccepted(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestLockedFiles(t *testing.T) {
+	parse := func(block string) (*Config, error) {
+		y := strings.Replace(minimal, "destination: DATA", "destination: DATA\n    locked_files:\n"+block, 1)
+		return Parse([]byte(strings.Replace(y, "%s", "E:/", 1)), LoadOptions{Env: testEnv()})
+	}
+	c, err := parse("      tolerate: [\"GESTION/*\", \"*.xlsx\"]\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := c.Jobs[0].LockedFiles
+	if l == nil || l.RemindAfter.Duration != 7*24*time.Hour || l.MaxFiles != 500 || len(l.Tolerate) != 2 {
+		t.Fatalf("valeurs par défaut : %+v", l)
+	}
+	c, err = parse("      tolerate: [\"GESTION/*\"]\n      remind_after: 3d\n      max_files: 50\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := c.Jobs[0].LockedFiles; l.RemindAfter.Duration != 72*time.Hour || l.MaxFiles != 50 {
+		t.Fatalf("valeurs lues : %+v", l)
+	}
+	for block, want := range map[string]string{
+		"      remind_after: 7d\n":                           "locked_files.tolerate",
+		"      tolerate: [\"*\"]\n":                          "tolère tout",
+		"      tolerate: [\" \"]\n":                          "motif vide",
+		"      tolerate: [\"a/*\"]\n      max_files: -1\n":   "max_files",
+		"      tolerate: [\"a/*\"]\n      remind_after: x\n": "durée invalide",
+		"      tolerate: [\"a/*\"]\n      remind: 7d\n":      "remind",
+	} {
+		if _, err := parse(block); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q : erreur contenant %q attendue, reçu %v", block, want, err)
+		}
+	}
+}
+
+func TestDurationDays(t *testing.T) {
+	for s, want := range map[string]time.Duration{"7d": 168 * time.Hour, "0d": 0, "90s": 90 * time.Second, "1h30m": 90 * time.Minute} {
+		if got, err := parseDuration(s); err != nil || got != want {
+			t.Errorf("%s : %v, %v", s, got, err)
+		}
+	}
+	for _, s := range []string{"d", "1.5d", "-1d", "7days", "99999d"} {
+		if _, err := parseDuration(s); err == nil {
+			t.Errorf("%q accepté", s)
+		}
+	}
+}

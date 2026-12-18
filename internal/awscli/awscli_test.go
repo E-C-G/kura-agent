@@ -65,7 +65,8 @@ func TestCounterCountsAcrossChunks(t *testing.T) {
 		c.Write([]byte(ch))
 	}
 	got := c.Counts()
-	if !reflect.DeepEqual(got, Counts{Uploaded: 2, Deleted: 2, Skipped: 1}) {
+	if !reflect.DeepEqual(got, Counts{Uploaded: 2, Deleted: 2, Skipped: 1,
+		Locked: []LockedFile{{Path: `E:\locked.pst`, Skipped: true}}}) {
 		t.Errorf("comptes = %+v", got)
 	}
 	if sink.String() != strings.Join(chunks, "") {
@@ -153,5 +154,118 @@ func TestLinkExcludePatternsMatch(t *testing.T) {
 	}
 	if m(`C:\Users\alice\Outlook\j1\a`) || m(`C:\Users\alice\Outlook\alice.pst`) {
 		t.Error("exclusion trop large")
+	}
+}
+
+// Lignes de la CLI sur un serveur (logiciel de gestion ouvert, Excel ouvert, nom trop long) : seules les
+// erreurs d'ouverture locale sont des fichiers verrouillés ; un refus du bucket n'en est
+// jamais un.
+func TestLockedAndFailedLines(t *testing.T) {
+	out := strings.Join([]string{
+		`warning: Skipping file E:\\CACHE\eyJhIjoxfQ.webp. File does not exist.`,
+		`warning: Skipping file E:\\Documents\~$classeur.xlsx. File/Directory is not readable.`,
+		`upload failed: E:\GESTION\BASES\CLIENTS$.DAT to s3://acme-srv01/DATA/GESTION/BASES/CLIENTS$.DAT AWS_ERROR_NO_PERMISSION: User does not have permission to perform the requested action.`,
+		`upload failed: E:\Mes docs\a b.txt to s3://acme-srv01/DATA/Mes docs/a b.txt [WinError 32] The process cannot access the file because it is being used by another process`,
+		`upload failed: E:\x.txt to s3://acme-srv01/DATA/x.txt An error occurred (AccessDenied) when calling the PutObject operation: Access Denied`,
+		`delete failed: s3://acme-srv01/DATA/y.txt An error occurred (AccessDenied) when calling the DeleteObject operation`,
+		`fatal error: Could not connect to the endpoint URL`,
+	}, "\n") + "\n"
+	got := CountLines(strings.NewReader(out))
+	want := []LockedFile{
+		{Path: `E:\\Documents\~$classeur.xlsx`, Skipped: true},
+		{Path: `E:\GESTION\BASES\CLIENTS$.DAT`},
+		{Path: `E:\Mes docs\a b.txt`},
+	}
+	if !reflect.DeepEqual(got.Locked, want) {
+		t.Errorf("Locked = %+v", got.Locked)
+	}
+	if got.Skipped != 2 || got.FailedOther != 3 {
+		t.Errorf("Skipped = %d, FailedOther = %d ; attendu 2 et 3", got.Skipped, got.FailedOther)
+	}
+}
+
+func TestRelPath(t *testing.T) {
+	cases := []struct {
+		source, local string
+		windows       bool
+		want          string
+		ok            bool
+	}{
+		{"E:/", `E:\\GESTION\BASES\a$b.DAT`, true, "GESTION/BASES/a$b.DAT", true},
+		{"E:/", `e:\Gestion\b`, true, "Gestion/b", true},
+		{`C:\Users\alice\Outlook`, `C:\Users\alice\Outlook\alice.pst`, true, "alice.pst", true},
+		{`C:\Users\alice\Outlook`, `C:\Users\alice\OutlookX\alice.pst`, true, "", false},
+		{"/srv/data", "/srv/data/compta/a.db", false, "compta/a.db", true},
+		{"/srv/data", "/srv/database/a.db", false, "", false},
+		{"/srv/data", "/SRV/data/a.db", false, "", false},
+	}
+	for _, c := range cases {
+		got, ok := relPath(c.source, c.local, c.windows)
+		if got != c.want || ok != c.ok {
+			t.Errorf("relPath(%q, %q) = %q, %v ; attendu %q, %v", c.source, c.local, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+func TestRelMatcher(t *testing.T) {
+	m := relMatcher([]string{"GESTION/*", "*.xlsx", `Outlook\*.pst`}, true)
+	for rel, want := range map[string]bool{
+		"GESTION/BASES/CLIENTS$.DAT": true,
+		"gestion/a":                  true,
+		"Documents/classeur.xlsx":    true,
+		"Outlook/alice.pst":          true,
+		"Documents/classeur.docx":    false,
+		"AUTRE/GESTION/a":            false,
+	} {
+		if m(rel) != want {
+			t.Errorf("%q : %v, attendu %v", rel, !want, want)
+		}
+	}
+	if relMatcher([]string{"GESTION/*"}, false)("gestion/a") {
+		t.Error("hors Windows, la casse compte")
+	}
+}
+
+func TestParseKeys(t *testing.T) {
+	keys, err := ParseKeys([]byte("[\n  \"DATA/a\",\n  \"DATA/b\"\n]\n"))
+	if err != nil || !reflect.DeepEqual(keys, []string{"DATA/a", "DATA/b"}) {
+		t.Errorf("ParseKeys = %v, %v", keys, err)
+	}
+	if keys, err := ParseKeys([]byte("null\n")); err != nil || len(keys) != 0 {
+		t.Errorf("null : %v, %v", keys, err)
+	}
+	if _, err := ParseKeys([]byte("oops")); err == nil {
+		t.Error("sortie illisible acceptée")
+	}
+}
+
+// Lignes de la CLI sous Windows : elle double la barre après « E: ».
+// Les motifs ancrés à la source doivent reconnaître ces fichiers exclus, sinon un
+// avertissement « Skipping file » compte comme un fichier manquant.
+func TestExcludeMatcherDriveRootDoubleSlash(t *testing.T) {
+	m := excludeMatcher("E:/", []string{"*$RECYCLE.BIN*", "*System Volume Information*", "*~$*", "*.SEM", "CACHE/eyJ*"}, true)
+	for _, p := range []string{
+		`E:\\CACHE\eyJhIjoxLCJiIjoyLCJjIjozfQ.webp`,
+		`E:\\Documents\~$classeur.xlsx`,
+		`E:\\GESTION\SEMA\RESIDENT.SEM`,
+		`E:\\System Volume Information\{3808876b-c176-4e48-b7ae-04046e6cc752}`,
+		`E:\CACHE\eyJautre.webp`,
+	} {
+		if !m(p) {
+			t.Errorf("%s : non reconnu comme exclu", p)
+		}
+	}
+	for _, p := range []string{`E:\\Documents\classeur.xlsx`, `E:\\AUTRE\CACHE\eyJx.webp`} {
+		if m(p) {
+			t.Errorf("%s : exclu à tort", p)
+		}
+	}
+	out := "warning: Skipping file E:\\\\CACHE\\eyJhIjoxfQ.webp. File does not exist.\n" +
+		"warning: Skipping file E:\\\\Documents\\~$classeur.xlsx. File/Directory is not readable.\n" +
+		"warning: Skipping file E:\\\\GESTION\\SEMA\\RESIDENT.SEM. File/Directory is not readable.\n"
+	c := &Counter{Excluded: m}
+	c.Write([]byte(out))
+	if got := c.Counts(); got.Skipped != 0 || got.SkippedExcluded != 3 || len(got.Locked) != 0 {
+		t.Errorf("comptes : %+v", got)
 	}
 }

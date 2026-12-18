@@ -305,6 +305,7 @@ func cmdRun(args []string) int {
 		AgentDirs:   agentDirs(),
 		Secret:      vault().Resolve,
 		PausedFile:  paths.DockerPausedFile(),
+		LockedFile:  paths.LockedFile(),
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

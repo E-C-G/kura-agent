@@ -108,12 +108,14 @@ type VolumeStatus struct {
 
 // JobStatus résume un job.
 type JobStatus struct {
-	ID        string  `json:"id"`
-	Name      string  `json:"name"`
-	Result    string  `json:"result"`
-	Uploaded  int     `json:"uploaded"`
-	Deleted   int     `json:"deleted"`
-	Skipped   int     `json:"skipped,omitempty"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Result   string `json:"result"`
+	Uploaded int    `json:"uploaded"`
+	Deleted  int    `json:"deleted"`
+	Skipped  int    `json:"skipped,omitempty"`
+	// Locked : fichiers verrouillés tolérés (locked_files) toujours pas sauvegardés.
+	Locked    int     `json:"locked,omitempty"`
 	ExitCode  int     `json:"exit_code"`
 	Attempts  int     `json:"attempts"`
 	DurationS float64 `json:"duration_s"`

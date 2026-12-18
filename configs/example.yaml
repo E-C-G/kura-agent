@@ -49,6 +49,14 @@ jobs:
       min_source_files: 1000     # en dessous, la source est jugée vide ou démontée
       max_deletes: 500
       max_delete_ratio: 0.05
+    # Facultatif : fichiers qu'un logiciel peut garder ouverts pendant la sauvegarde (base
+    # de gestion, classeur ouvert). Non envoyés ce soir-là sans mettre le job en échec,
+    # suivis jusqu'à leur envoi ; avertissement si l'un d'eux n'a aucune copie dans le
+    # bucket, ou n'est toujours pas parti après remind_after.
+    # locked_files:
+    #   tolerate: ["GESTION/*", "*.xlsx"]   # motifs relatifs à la source, comme exclude
+    #   remind_after: 7d                    # défaut 7d
+    #   max_files: 500                      # au-delà : erreur (verrouillage anormal)
 
   - id: outlook
     name: Outlook alice

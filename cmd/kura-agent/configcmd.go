@@ -108,11 +108,21 @@ func sessionUser() string {
 	return ""
 }
 
+// shaMatches : la configuration installée a-t-elle encore l'empreinte attendue ? Sont
+// acceptées l'empreinte exacte du fichier (éditeur de l'icône) et celle du texte aux fins
+// de ligne près (config.TextSHA256), que calcule la console kura-ctl sur une configuration
+// copiée depuis le poste puis collée dans le navigateur.
+func shaMatches(current []byte, expected string) bool {
+	return strings.EqualFold(confedit.SHA256(current), expected) ||
+		strings.EqualFold(config.TextSHA256(current), expected)
+}
+
 // applyRequest : une configuration à installer à la place de config.yaml.
 type applyRequest struct {
 	Text []byte
 	// ExpectedSHA : empreinte de config.yaml au moment où l'édition a commencé ; vide,
-	// pas de contrôle. Différente : refus (ConflictError), rien n'est écrasé.
+	// pas de contrôle. Différente : refus (ConflictError), rien n'est écrasé. Empreinte
+	// exacte du fichier ou config.TextSHA256 (fins de ligne ignorées), voir shaMatches.
 	ExpectedSHA string
 	// Offline : validate sans le bucket ni le bilan. Refusé si profile change.
 	Offline bool
@@ -190,7 +200,7 @@ func applyConfig(sys system, req applyRequest) (applyResult, error) {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return res, fmt.Errorf("lecture de %s : %w", sys.configFile, err)
 	}
-	if req.ExpectedSHA != "" && !strings.EqualFold(confedit.SHA256(current), req.ExpectedSHA) {
+	if req.ExpectedSHA != "" && !shaMatches(current, req.ExpectedSHA) {
 		return res, &ConflictError{Current: current}
 	}
 	diff := confedit.Diff(string(current), string(req.Text))

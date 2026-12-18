@@ -38,6 +38,9 @@ type fakeAWS struct {
 	counts map[call]int
 	envs   [][]string
 	args   map[call][][]string
+	// list répond à « s3api list-objects-v2 » (locked_files) ; nil : aucune clé.
+	list   func(prefix string) (string, int)
+	listed []string // préfixes demandés
 }
 
 func newFakeAWS() *fakeAWS {
@@ -47,6 +50,20 @@ func newFakeAWS() *fakeAWS {
 func (f *fakeAWS) Run(ctx context.Context, name string, args, env []string, out io.Writer) (int, error) {
 	if err := ctx.Err(); err != nil {
 		return -1, err
+	}
+	if args[0] == "s3api" {
+		prefix := args[slices.Index(args, "--prefix")+1]
+		f.mu.Lock()
+		f.listed = append(f.listed, prefix)
+		list := f.list
+		f.mu.Unlock()
+		if list == nil {
+			io.WriteString(out, "null\n")
+			return 0, nil
+		}
+		text, code := list(prefix)
+		io.WriteString(out, text)
+		return code, nil
 	}
 	dest := strings.TrimPrefix(args[3], "s3://acme-srv01/")
 	c := call{dest: dest, dry: slices.Contains(args, "--dryrun")}
@@ -122,6 +139,7 @@ type bench struct {
 	docker      func(socket string) prepare.DockerAPI // docker_volume (nil : aucun)
 	paused      string                                // fichier de reprise du gel
 	zip         prepare.Runner                        // outil des préparations ; nil : aucun
+	now         func() time.Time                      // horloge ; nil : time.Now
 }
 
 func newBench(t *testing.T) *bench {
@@ -185,6 +203,8 @@ func (b *bench) run(ctx context.Context, opt Options) state.Status {
 		Docker:        b.docker,
 		CheckSocket:   func(string) error { return nil },
 		PausedFile:    b.paused,
+		LockedFile:    filepath.Join(b.dir, "locked.json"),
+		Now:           b.now,
 	})
 	if err != nil {
 		b.t.Fatal(err)

@@ -4,6 +4,8 @@ package awscli
 import (
 	"bufio"
 	"bytes"
+	"encoding/json"
+	"fmt"
 	"io"
 	"regexp"
 	"runtime"
@@ -117,6 +119,47 @@ type Counts struct {
 	// Linked : liens ou jonctions (chemins relatifs à la source) par lesquels sont passés
 	// des fichiers envoyés, d'après Counter.Linked.
 	Linked []string
+	// Locked : fichiers que la CLI n'a pas pu ouvrir sur la machine (verrouillés par un
+	// logiciel, illisibles), hors fichiers exclus : « warning: Skipping file … not
+	// readable » et « upload failed: … » sur une erreur locale d'ouverture.
+	Locked []LockedFile
+	// FailedOther : transferts en échec pour une autre raison (refus du bucket, réseau…).
+	FailedOther int
+}
+
+// LockedFile est un fichier que la CLI n'a pas pu ouvrir.
+type LockedFile struct {
+	Path string // chemin local, tel qu'écrit par la CLI
+	// Skipped : signalé par « warning: Skipping file » (compté dans Counts.Skipped) ;
+	// sinon par « upload failed: ».
+	Skipped bool
+}
+
+// localOpenErrors : erreurs d'ouverture du fichier sur la machine, jamais une réponse du
+// bucket. AWS_ERROR_NO_PERMISSION vient de la bibliothèque CRT de la CLI (fichier ouvert
+// en exclusif par un autre programme, droits NTFS) ; un refus du bucket s'écrit
+// « An error occurred (AccessDenied) ». Les autres sont celles du transfert classique
+// (Python).
+var localOpenErrors = []string{
+	"AWS_ERROR_NO_PERMISSION",
+	"[Errno 13]",    // Permission denied
+	"[WinError 5]",  // Accès refusé
+	"[WinError 32]", // fichier utilisé par un autre processus
+	"[WinError 33]", // partie du fichier verrouillée
+}
+
+// IsLocalOpenError dit si le message d'un « upload failed » est une erreur d'ouverture
+// locale du fichier.
+func IsLocalOpenError(msg string) bool {
+	if strings.Contains(msg, "An error occurred (") {
+		return false // réponse du service
+	}
+	for _, e := range localOpenErrors {
+		if strings.Contains(msg, e) {
+			return true
+		}
+	}
+	return false
 }
 
 // Counter compte les opérations au fil de la sortie et la recopie dans un io.Writer.
@@ -187,12 +230,92 @@ func (c *Counter) countLine(line string) {
 	case strings.HasPrefix(l, "delete:"):
 		c.counts.Deleted++
 	case strings.HasPrefix(strings.ToLower(l), "warning: skipping file"):
-		if c.Excluded != nil && c.Excluded(skippedPath(l)) {
+		path := skippedPath(l)
+		if c.Excluded != nil && c.Excluded(path) {
 			c.counts.SkippedExcluded++
 		} else {
 			c.counts.Skipped++
+			if strings.HasSuffix(strings.ToLower(strings.TrimRight(l, ". ")), "not readable") {
+				c.counts.Locked = append(c.counts.Locked, LockedFile{Path: path, Skipped: true})
+			}
+		}
+	case strings.HasPrefix(l, "upload failed:"):
+		path, msg := failedUpload(l)
+		if IsLocalOpenError(msg) {
+			c.counts.Locked = append(c.counts.Locked, LockedFile{Path: path})
+		} else {
+			c.counts.FailedOther++
+		}
+	case failedLine(l), strings.HasPrefix(strings.ToLower(l), "fatal error:"):
+		c.counts.FailedOther++
+	}
+}
+
+// failedLine reconnaît les autres échecs de la CLI (« delete failed: », « copy failed: »…).
+func failedLine(l string) bool {
+	i := strings.Index(l, ":")
+	return i > 0 && !strings.Contains(l[:i], " s3://") && strings.HasSuffix(l[:i], " failed")
+}
+
+// failedUpload découpe « upload failed: <chemin> to s3://<bucket>/<clé> <message> ».
+func failedUpload(l string) (path, msg string) {
+	rest := strings.TrimSpace(l[len("upload failed:"):])
+	i := strings.LastIndex(rest, " to s3://")
+	if i < 0 {
+		return rest, ""
+	}
+	path = rest[:i]
+	after := rest[i+len(" to s3://"):]
+	// Le message suit la clé ; une clé peut contenir des espaces : on cherche le début
+	// d'un message connu, sinon le premier espace.
+	msg = after
+	best := -1
+	for _, m := range []string{" AWS_ERROR_", " An error occurred (", " [Errno ", " [WinError "} {
+		if k := strings.Index(after, m); k >= 0 && (best < 0 || k < best) {
+			best = k
 		}
 	}
+	if best >= 0 {
+		msg = after[best+1:]
+	} else if j := strings.IndexByte(after, ' '); j >= 0 {
+		msg = after[j+1:]
+	}
+	return path, msg
+}
+
+// RelPath renvoie le chemin d'un fichier local relatif à la source, en barres « / »,
+// tel qu'il apparaît dans le bucket sous la destination du job ; false s'il n'est pas
+// sous la source. Sous Windows, sans tenir compte de la casse ni du sens des barres, et
+// en tolérant la double barre que la CLI écrit après une racine de lecteur (« E:\\x »).
+func RelPath(source, local string) (string, bool) {
+	return relPath(source, local, runtime.GOOS == "windows")
+}
+
+func relPath(source, local string, windows bool) (string, bool) {
+	clean := func(s string) string {
+		if windows {
+			s = strings.ReplaceAll(s, `\`, "/")
+		}
+		for strings.Contains(s, "//") {
+			s = strings.ReplaceAll(s, "//", "/")
+		}
+		return s
+	}
+	src, loc := strings.TrimRight(clean(source), "/"), clean(local)
+	var rest string
+	var ok bool
+	if windows {
+		if len(loc) > len(src) && strings.EqualFold(loc[:len(src)], src) {
+			rest, ok = loc[len(src):], true
+		}
+	} else {
+		rest, ok = strings.CutPrefix(loc, src)
+	}
+	if !ok || !strings.HasPrefix(rest, "/") {
+		return "", false
+	}
+	rest = strings.TrimPrefix(rest, "/")
+	return rest, rest != ""
 }
 
 // uploadedPath extrait le chemin local de « upload: <chemin> to s3://… ».
@@ -228,6 +351,18 @@ func excludeMatcher(source string, patterns []string, windows bool) func(string)
 		sep = `\`
 		norm = func(s string) string { return strings.ToLower(strings.ReplaceAll(s, "/", `\`)) }
 	}
+	// La CLI écrit les avertissements avec une barre doublée après la racine d'un
+	// lecteur (« E:\\CACHE\x ») : sans la réduire, un motif ancré comme
+	// « CACHE/eyJ* » ne reconnaissait pas le fichier exclu (seuls les motifs qui
+	// commencent par « * » passaient).
+	base := norm
+	norm = func(s string) string {
+		s = base(s)
+		for strings.Contains(s, sep+sep) {
+			s = strings.ReplaceAll(s, sep+sep, sep)
+		}
+		return s
+	}
 	root := strings.TrimRight(norm(source), sep)
 	var res []*regexp.Regexp
 	for _, p := range patterns {
@@ -244,6 +379,63 @@ func excludeMatcher(source string, patterns []string, windows bool) func(string)
 		}
 		return false
 	}
+}
+
+// RelMatcher compare un chemin relatif à la source (barres « / », voir RelPath) aux
+// motifs de locked_files.tolerate, à la manière de fnmatch (« * » traverse les dossiers).
+// Sous Windows, sans tenir compte de la casse ; « \ » vaut « / » dans les motifs.
+func RelMatcher(patterns []string) func(rel string) bool {
+	return relMatcher(patterns, runtime.GOOS == "windows")
+}
+
+func relMatcher(patterns []string, windows bool) func(string) bool {
+	norm := func(s string) string { return s }
+	if windows {
+		norm = func(s string) string { return strings.ToLower(strings.ReplaceAll(s, `\`, "/")) }
+	}
+	var res []*regexp.Regexp
+	for _, p := range patterns {
+		p = strings.TrimLeft(norm(p), "/")
+		if re, err := regexp.Compile("^" + fnmatchToRegexp(p) + "$"); err == nil {
+			res = append(res, re)
+		}
+	}
+	return func(rel string) bool {
+		r := norm(rel)
+		for _, re := range res {
+			if re.MatchString(r) {
+				return true
+			}
+		}
+		return false
+	}
+}
+
+// ListKeysArgs renvoie les arguments de `aws s3api list-objects-v2` qui listent les clés
+// directement sous prefix (prefix finissant par « / », sans descendre plus bas), en JSON.
+func ListKeysArgs(p config.Profile, prefix string) []string {
+	args := []string{
+		"s3api", "list-objects-v2",
+		"--bucket", p.Bucket,
+		"--prefix", prefix,
+		"--delimiter", "/",
+		"--query", "Contents[].Key",
+		"--output", "json",
+		"--endpoint-url", p.Endpoint,
+	}
+	if p.Region != "" {
+		args = append(args, "--region", p.Region)
+	}
+	return args
+}
+
+// ParseKeys lit la sortie JSON de ListKeysArgs (liste de clés, ou null si aucune).
+func ParseKeys(out []byte) ([]string, error) {
+	var keys []string
+	if err := json.Unmarshal(bytes.TrimSpace(out), &keys); err != nil {
+		return nil, fmt.Errorf("réponse de list-objects-v2 illisible : %w", err)
+	}
+	return keys, nil
 }
 
 // fnmatchToRegexp traduit un motif fnmatch (Python) en expression régulière.

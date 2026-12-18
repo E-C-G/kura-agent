@@ -75,6 +75,9 @@ func PendingDir() string { return filepath.Join(DataDir(), "pending") }
 // pendant une sauvegarde).
 func QuarantineFile() string { return filepath.Join(DataDir(), "quarantine.json") }
 
+// LockedFile : fichiers verrouillés tolérés (locked_files), suivis jusqu'à leur envoi.
+func LockedFile() string { return filepath.Join(DataDir(), "locked.json") }
+
 // DockerPausedFile : conteneurs gelés par une préparation docker_volume, notés avant le
 // gel pour être dégelés par l'exécution suivante si l'agent est tué entre-temps.
 func DockerPausedFile() string { return filepath.Join(DataDir(), "docker-paused.json") }
