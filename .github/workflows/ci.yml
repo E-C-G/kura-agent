@@ -158,6 +158,10 @@ jobs:
     name: Debian 12 · systemd 252, paquet deb
     runs-on: ubuntu-24.04
     container: debian:12
+    # Dans un conteneur, run utilise sh par défaut (pas de pipefail ni de ${VAR::7}).
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Outils
         run: |
