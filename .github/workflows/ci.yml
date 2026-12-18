@@ -186,7 +186,9 @@ jobs:
       - name: Paquet deb, coffre systemd-creds
         run: |
           set -x
-          CGO_ENABLED=0 go build -o dist/kura-agent ./cmd/kura-agent
+          # Dépôt monté dans le conteneur sous un autre propriétaire : git refuse d'en
+          # lire l'état, d'où -buildvcs=false.
+          CGO_ENABLED=0 go build -buildvcs=false -o dist/kura-agent ./cmd/kura-agent
           sh scripts/build-deb.sh "0.0.0-dev+${GITHUB_SHA::7}" amd64 dist/kura-agent dist
           dpkg -i dist/kura-agent_*_amd64.deb
           id kura-agent
