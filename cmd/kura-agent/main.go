@@ -308,6 +308,7 @@ func cmdRun(args []string) int {
 		Secret:      vault().Resolve,
 		PausedFile:  paths.DockerPausedFile(),
 		LockedFile:  paths.LockedFile(),
+		SuspendFile: paths.SuspendFile(),
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -672,6 +673,21 @@ func printSummary(w io.Writer, st *state.Status) {
 	if st.Message != "" {
 		fmt.Fprintf(w, "  %s\n", st.Message)
 	}
+	if st.State != "running" && st.DurationS > 0 {
+		fmt.Fprintf(w, "  durée %s", report.HumanSeconds(st.DurationS))
+		if ph := st.Phases; ph != nil {
+			fmt.Fprintf(w, " (pré-tâches %s, préparations %s, jobs %s, post-tâches %s)", report.HumanSeconds(ph.PreTasksS),
+				report.HumanSeconds(ph.PrepareS), report.HumanSeconds(ph.JobsS), report.HumanSeconds(ph.PostTasksS))
+		}
+		fmt.Fprintln(w)
+	}
+	// Notées à la fin de l'exécution : périmées une fois passées.
+	if st.SuspendedUntil != nil && st.SuspendedUntil.After(time.Now()) {
+		fmt.Fprintf(w, "  planification suspendue jusqu'au %s\n", report.DayTime(*st.SuspendedUntil))
+	}
+	if st.NextRun != nil && st.NextRun.After(time.Now()) {
+		fmt.Fprintf(w, "  prochaine exécution %s\n", report.DayTime(*st.NextRun))
+	}
 	for _, p := range st.PreTasks {
 		fmt.Fprintf(w, "  pré-tâche %-12s %s : %d trouvé(s), %d arrêté(s) %s\n", p.Process, label(p.Result), p.Found, p.Closed, p.Message)
 	}
@@ -696,6 +712,9 @@ func printSummary(w io.Writer, st *state.Status) {
 	}
 	for _, j := range st.Jobs {
 		fmt.Fprintf(w, "  job %-10s %-24s envois %d · suppressions %d · %.0f s", j.ID, label(j.Result), j.Uploaded, j.Deleted, j.DurationS)
+		if j.Attempts > 1 {
+			fmt.Fprintf(w, " · %d tentatives", j.Attempts)
+		}
 		if j.Message != "" {
 			fmt.Fprintf(w, "\n             %s", j.Message)
 		}
