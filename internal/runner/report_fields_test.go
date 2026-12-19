@@ -124,3 +124,55 @@ func TestNextRunAfterSuspension(t *testing.T) {
 		t.Errorf("suspend.json illisible : %v, code %d", st.NextRun, st.ExitCode)
 	}
 }
+
+// Espace libre : un volume par entrée (deux sources sur D: n'en font qu'une), celui de
+// la zone de préparation en premier ; un volume sous le seuil avertit sans changer le
+// résultat ni le code de sortie.
+func TestDisksGroupedByVolumeAndWarning(t *testing.T) {
+	b := newBench(t)
+	const g = uint64(1 << 30)
+	b.diskUsage = func(dir string) (string, uint64, uint64, error) {
+		switch {
+		case strings.HasPrefix(dir, b.data), strings.HasPrefix(dir, b.outlook):
+			return `D:\`, 3435973836, 1000202273280, nil // 3,2 Go sur 932 Go
+		case strings.HasPrefix(dir, filepath.Join(b.dir, "staging")):
+			return `C:\`, 38 * g, 237 * g, nil
+		}
+		return "", 0, 0, os.ErrNotExist
+	}
+	st := b.run(context.Background(), Options{})
+	if st.ExitCode != ExitOK || st.Result != state.ResultOK {
+		t.Fatalf("l'espace libre ne change pas le résultat : %s, code %d", st.Result, st.ExitCode)
+	}
+	if len(st.Disks) != 2 {
+		t.Fatalf("2 volumes attendus : %+v", st.Disks)
+	}
+	if d := st.Disks[0]; d.Path != `C:\` || strings.Join(d.UsedBy, ",") != "staging" || d.Low {
+		t.Errorf("la zone de préparation d'abord, au-dessus du seuil : %+v", d)
+	}
+	if d := st.Disks[1]; d.Path != `D:\` || strings.Join(d.UsedBy, ",") != "data,outlook" || !d.Low {
+		t.Errorf("D: : %+v", d)
+	}
+	if len(st.Warnings) != 1 || st.Warnings[0] != "D: 3,2 Go libres sur 932 Go (0 %)" {
+		t.Errorf("avertissement : %q", st.Warnings)
+	}
+	saved, _ := state.Read(filepath.Join(b.dir, "status.json"))
+	if saved == nil || len(saved.Disks) != 2 || len(saved.Warnings) != 1 {
+		t.Errorf("status.json garde disks et warnings : %+v", saved)
+	}
+
+	// Volume illisible : omis, jamais une erreur.
+	b.diskUsage = func(string) (string, uint64, uint64, error) { return "", 0, 0, os.ErrPermission }
+	if st := b.run(context.Background(), Options{}); len(st.Disks) != 0 || st.ExitCode != ExitOK {
+		t.Errorf("volumes illisibles : %+v, code %d", st.Disks, st.ExitCode)
+	}
+}
+
+// Sans DiskUsage, le vrai disque est lu.
+func TestDisksOnRealVolume(t *testing.T) {
+	b := newBench(t)
+	st := b.run(context.Background(), Options{})
+	if len(st.Disks) == 0 || st.Disks[0].TotalBytes == 0 {
+		t.Errorf("espace libre du vrai disque : %+v", st.Disks)
+	}
+}

@@ -66,6 +66,34 @@ type Status struct {
 	NextRun *time.Time `json:"next_run,omitempty"`
 	// SuspendedUntil : fin de la suspension de la planification en cours (kura-agent suspend).
 	SuspendedUntil *time.Time `json:"suspended_until,omitempty"`
+	// Machine : système de la machine, relevé à chaque exécution.
+	Machine *Machine `json:"machine,omitempty"`
+	// Disks : espace libre de chaque volume utilisé (agent, staging, sources des jobs).
+	Disks []Disk `json:"disks,omitempty"`
+	// Warnings : avertissements qui ne changent pas le résultat (espace libre faible).
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+// Machine décrit le système. Une valeur introuvable reste vide (omise), jamais devinée.
+// Ni adresse, ni compte, ni identifiant matériel : le bilan part chez un tiers.
+type Machine struct {
+	OS            string     `json:"os"`                // windows, linux, darwin
+	OSName        string     `json:"os_name,omitempty"` // « Windows 11 Pro 24H2 », « Debian 12 »
+	OSBuild       string     `json:"os_build,omitempty"`
+	Kernel        string     `json:"kernel,omitempty"` // Linux
+	Arch          string     `json:"arch"`
+	BootTime      *time.Time `json:"boot_time,omitempty"`
+	AWSCLIVersion string     `json:"aws_cli_version,omitempty"`
+	TimeZone      string     `json:"time_zone,omitempty"`
+}
+
+// Disk : espace d'un volume et ce qui l'utilise.
+type Disk struct {
+	Path       string   `json:"path"` // lettre de lecteur (C:\) ou point de montage
+	FreeBytes  uint64   `json:"free_bytes"`
+	TotalBytes uint64   `json:"total_bytes"`
+	UsedBy     []string `json:"used_by"`       // staging (zone de préparation), identifiants des jobs
+	Low        bool     `json:"low,omitempty"` // sous le seuil notify.disk_free_warning
 }
 
 // Phases : durée de chaque étape d'une exécution, en secondes. Les pré-tâches avancent

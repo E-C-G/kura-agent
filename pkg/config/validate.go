@@ -380,6 +380,9 @@ func (c *Config) Validate(opt ValidateOptions) error {
 		(c.Notify.Report.URL != w.URL || c.Notify.Report.Type != ReportWebhook) {
 		add("notify.webhook", "ancienne forme de notify.report : ne gardez que notify.report")
 	}
+	if w := c.Notify.DiskFreeWarning; w != nil && w.Percent != nil && (*w.Percent < 0 || *w.Percent >= 100) {
+		add("notify.disk_free_warning.percent", "pourcentage entre 0 et 99 attendu (0 : pas de seuil en pourcentage), reçu %v", *w.Percent)
+	}
 	if r := c.Notify.Report; r != nil {
 		switch r.Type {
 		case ReportHealthchecks, ReportWebhook:

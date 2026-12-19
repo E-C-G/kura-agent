@@ -26,6 +26,7 @@ import (
 	"github.com/E-C-G/kura-agent/internal/ipc"
 	"github.com/E-C-G/kura-agent/internal/launchd"
 	"github.com/E-C-G/kura-agent/internal/lock"
+	"github.com/E-C-G/kura-agent/internal/machine"
 	"github.com/E-C-G/kura-agent/internal/paths"
 	"github.com/E-C-G/kura-agent/internal/platform"
 	"github.com/E-C-G/kura-agent/internal/prepare"
@@ -288,6 +289,8 @@ func cmdRun(args []string) int {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "bilan désactivé pour cette exécution :", err)
 	}
+	// Système de la machine, pour le bilan : une valeur illisible est omise.
+	awsLine, _ := awsinstall.Version(aws)
 	st, err := runner.Run(ctx, cfg, runner.Options{JobIDs: jobs, DryRun: *dryRun, ForceDeletes: *force}, runner.Deps{
 		Exec:        execx.System{},
 		Procs:       procs.System(),
@@ -309,6 +312,7 @@ func cmdRun(args []string) int {
 		PausedFile:  paths.DockerPausedFile(),
 		LockedFile:  paths.LockedFile(),
 		SuspendFile: paths.SuspendFile(),
+		Machine:     machine.Collect(awsLine),
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -512,7 +516,8 @@ func runValidate(path string, offline bool, out io.Writer) int {
 func reportOptions(cfg *config.Config) report.Options {
 	host, _ := os.Hostname()
 	return report.Options{Version: version, Host: host, Profile: cfg.Profile.Name,
-		Bucket: cfg.Profile.Bucket, PendingDir: paths.PendingDir()}
+		Bucket: cfg.Profile.Bucket, PendingDir: paths.PendingDir(),
+		HideMachine: !cfg.Notify.Report.MachineIncluded()}
 }
 
 func cmdCredentials(args []string) int {
@@ -687,6 +692,39 @@ func printSummary(w io.Writer, st *state.Status) {
 	}
 	if st.NextRun != nil && st.NextRun.After(time.Now()) {
 		fmt.Fprintf(w, "  prochaine exécution %s\n", report.DayTime(*st.NextRun))
+	}
+	if m := st.Machine; m != nil {
+		desc := m.OSName
+		if desc == "" {
+			desc = m.OS
+		}
+		var extra []string
+		if m.OSBuild != "" {
+			extra = append(extra, "build "+m.OSBuild)
+		}
+		if m.Kernel != "" {
+			extra = append(extra, "noyau "+m.Kernel)
+		}
+		extra = append(extra, m.Arch)
+		fmt.Fprintf(w, "  machine : %s (%s)", desc, strings.Join(extra, ", "))
+		if m.BootTime != nil {
+			fmt.Fprintf(w, " · démarrée le %s", m.BootTime.Local().Format("02/01/2006 15:04"))
+		}
+		if m.AWSCLIVersion != "" {
+			fmt.Fprintf(w, " · CLI AWS %s", m.AWSCLIVersion)
+		}
+		if m.TimeZone != "" {
+			fmt.Fprintf(w, " · %s", m.TimeZone)
+		}
+		fmt.Fprintln(w)
+	}
+	for _, d := range st.Disks {
+		fmt.Fprintf(w, "  espace libre %-6s %s sur %s · %s", report.VolumeLabel(d.Path), report.Gigabytes(d.FreeBytes),
+			report.Gigabytes(d.TotalBytes), strings.Join(d.UsedBy, ", "))
+		if d.Low {
+			fmt.Fprint(w, " · attention : sous le seuil de notify.disk_free_warning")
+		}
+		fmt.Fprintln(w)
 	}
 	for _, p := range st.PreTasks {
 		fmt.Fprintf(w, "  pré-tâche %-12s %s : %d trouvé(s), %d arrêté(s) %s\n", p.Process, label(p.Result), p.Found, p.Closed, p.Message)

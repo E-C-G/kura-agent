@@ -40,6 +40,14 @@ func fullStatus() state.Status {
 		{ID: "outlook", Name: "Outlook", Result: state.ResultWarning, Uploaded: 2, Skipped: 1, Locked: 1, ExitCode: 2,
 			Attempts: 3, DurationS: 165.9, Message: "1 fichier(s) ignoré(s)"},
 	}
+	boot := time.Date(2027, 1, 10, 7, 41, 0, 0, time.Local)
+	st.Machine = &state.Machine{OS: "windows", OSName: "Windows Server 2022 Standard", OSBuild: "20348.2849",
+		Arch: "amd64", BootTime: &boot, AWSCLIVersion: "2.27.3", TimeZone: "Europe/Paris"}
+	st.Disks = []state.Disk{
+		{Path: `C:\`, FreeBytes: 41234567168, TotalBytes: 254721126400, UsedBy: []string{"staging", "data"}},
+		{Path: `D:\`, FreeBytes: 3435973836, TotalBytes: 1000202273280, UsedBy: []string{"outlook"}, Low: true},
+	}
+	st.Warnings = []string{"D: 3,2 Go libres sur 932 Go (0 %)"}
 	return st
 }
 
@@ -261,7 +269,11 @@ func TestWebhookLeaksNoPathsAccountsOrAddresses(t *testing.T) {
 				walk(path+"[]", e)
 			}
 		case string:
-			if strings.ContainsAny(x, `\/`) && path != ".message" && !strings.HasSuffix(path, "].message") {
+			// Seuls passent les lettres de lecteur ou points de montage, le fuseau
+			// (Europe/Paris) et les messages.
+			allowed := path == ".disks[].path" || path == ".machine.time_zone" || path == ".message" ||
+				strings.HasSuffix(path, "].message")
+			if strings.ContainsAny(x, `\/`) && !allowed {
 				t.Errorf("%s : chemin dans le bilan : %q", path, x)
 			}
 			if ip.MatchString(x) {
@@ -297,7 +309,7 @@ func TestHealthchecksText(t *testing.T) {
 	st.DurationS = 1033
 	txt := Text(st, o, bodyLimit)
 	lines := strings.Split(txt, "\n")
-	if lines[0] != "kura-agent 0.24.0 sur SRV01" {
+	if lines[0] != "kura-agent 0.24.0 sur SRV01 (Windows Server 2022 Standard, build 20348.2849, CLI AWS 2.27.3)" {
 		t.Errorf("ligne 1 : %q", lines[0])
 	}
 	next := st.NextRun.Local()
@@ -320,7 +332,9 @@ func TestHealthchecksText(t *testing.T) {
 		if len(txt) > bodyLimit || !utf8.ValidString(txt) {
 			t.Fatalf("message %d : %d octets (UTF-8 valide : %v)", msgLen, len(txt), utf8.ValidString(txt))
 		}
-		if !strings.HasPrefix(txt, "kura-agent 0.24.0 sur SRV01\nDurée ") {
+		head := strings.SplitN(txt, "\n", 4)
+		if !strings.HasPrefix(head[0], "kura-agent 0.24.0 sur SRV01 (") || !strings.HasPrefix(head[1], "Durée ") ||
+			!strings.HasPrefix(head[2], "Espace libre : ") {
 			t.Errorf("lignes de tête coupées :\n%.200s", txt)
 		}
 		for _, j := range st.Jobs {
@@ -342,7 +356,7 @@ func TestHealthchecksBodyStartsWithHead(t *testing.T) {
 	s := newServer(t, nil)
 	r, _ := New(&config.Report{Type: config.ReportHealthchecks, URL: s.URL + "/ping/abc"}, creds.Store{}, opts(s, ""))
 	r.Finish(context.Background(), manyJobs(30, 400), true)
-	if b := s.hits[0].body; !strings.HasPrefix(b, "kura-agent 1.2.3 sur SRV01\n") || len(b) > bodyLimit {
+	if b := s.hits[0].body; !strings.HasPrefix(b, "kura-agent 1.2.3 sur SRV01 (") || len(b) > bodyLimit {
 		t.Errorf("corps healthchecks : %d octets, %.80q", len(b), b)
 	}
 }
@@ -351,6 +365,63 @@ func TestHumanSeconds(t *testing.T) {
 	for in, want := range map[float64]string{0: "0 s", 41.4: "41 s", 612.3: "10 min 12 s", 3725: "1 h 02 min 05 s"} {
 		if got := HumanSeconds(in); got != want {
 			t.Errorf("%v : %q, attendu %q", in, got, want)
+		}
+	}
+}
+
+// include_machine: false : ni machine ni disks ; l'avertissement reste.
+func TestHideMachine(t *testing.T) {
+	s := newServer(t, nil)
+	o := opts(s, t.TempDir())
+	o.HideMachine = true
+	r, _ := New(&config.Report{Type: config.ReportWebhook, URL: s.URL + "/kura"}, creds.Store{}, o)
+	if err := r.Finish(context.Background(), fullStatus(), true); err != nil {
+		t.Fatal(err)
+	}
+	var got map[string]any
+	json.Unmarshal([]byte(s.hits[0].body), &got)
+	if _, ok := got["machine"]; ok {
+		t.Error("machine envoyée malgré include_machine: false")
+	}
+	if _, ok := got["disks"]; ok {
+		t.Error("disks envoyés malgré include_machine: false")
+	}
+	if _, ok := got["warnings"]; !ok {
+		t.Error("l'avertissement d'espace libre reste")
+	}
+	txt := Text(fullStatus(), o, bodyLimit)
+	if strings.Contains(txt, "Windows Server") || strings.Contains(txt, "Espace libre :") ||
+		!strings.Contains(txt, "Attention : D: 3,2 Go libres") {
+		t.Errorf("texte sans machine :\n%s", txt)
+	}
+}
+
+// Espace disque faible : avertissement seulement, le check reste au vert.
+func TestLowDiskKeepsHealthchecksGreen(t *testing.T) {
+	s := newServer(t, nil)
+	r, _ := New(&config.Report{Type: config.ReportHealthchecks, URL: s.URL + "/ping/abc"}, creds.Store{}, opts(s, ""))
+	r.Finish(context.Background(), fullStatus(), true)
+	if s.hits[0].path != "/ping/abc" {
+		t.Errorf("succès attendu malgré l'espace faible : %s", s.hits[0].path)
+	}
+	lines := strings.Split(s.hits[0].body, "\n")
+	if lines[0] != "kura-agent 1.2.3 sur SRV01 (Windows Server 2022 Standard, build 20348.2849, CLI AWS 2.27.3)" {
+		t.Errorf("ligne 1 : %q", lines[0])
+	}
+	if lines[2] != "Espace libre : C: 38 Go (16 %) ; D: 3,2 Go (0 %) ← attention" {
+		t.Errorf("ligne 3 : %q", lines[2])
+	}
+}
+
+func TestDiskLabels(t *testing.T) {
+	for in, want := range map[string]string{`C:\`: "C:", "/": "/", "/srv/data/": "/srv/data", `D:\Montage\`: `D:\Montage`} {
+		if got := VolumeLabel(in); got != want {
+			t.Errorf("%q : %q", in, got)
+		}
+	}
+	for in, want := range map[uint64]string{3435973836: "3,2 Go", 41234567168: "38 Go", 512 << 20: "512 Mo"} {
+		if got := Gigabytes(in); got != want {
+			t.Errorf("%d : %q, attendu %q", in, got, want)
 		}
 	}
 }
