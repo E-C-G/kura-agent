@@ -25,7 +25,7 @@ Console d'administration associée : [E-C-G/kura-ctl](https://github.com/E-C-G/k
 | 9 | Volumes Docker (`docker_volume`, Linux) : gel des conteneurs, archive, reprise après un arrêt brutal (lot 1) ; console (lot 2) | lot 1 **fait** |
 | 10 | Modifier la configuration installée : `config apply`, éditeur de l'icône après l'invite UAC (lot 1) ; aides (exclure un fichier en échec, simulation) (lot 2) | lot 1 **fait** |
 | 11 | Bilan plus complet (EVO-19) : durées, phases, tentatives, gel Docker, pré-tâches, prochaine exécution, schéma 2 du webhook (lot 1) ; machine, espace libre et seuil, `include_machine` (lot 2) ; icône : fenêtre de détails, état orange sous le seuil d'espace libre, durée dans le menu (lot 3) | **fait** |
-| 12 | Historique (EVO-20) : `kura-agent history` (résumé de la période, jobs, préparations, exécutions, `--json`), `logging.history_days` (lot 1) ; onglet « 30 derniers jours » de l'icône (lot 2) | lot 1 **fait** |
+| 12 | Historique (EVO-20) : `kura-agent history` (résumé de la période, jobs, préparations, exécutions, `--json`), `logging.history_days` (lot 1) ; onglet « 30 derniers jours » de la fenêtre de détails de l'icône (lot 2) | **fait** |
 
 Commandes disponibles : `run`, `validate`, `status`, `history`, `credentials`, `import`, `install`, `config`,
 `uninstall`, `suspend`, `tray`, `self-update`, `restore`, `version`.
@@ -434,7 +434,10 @@ durée (temps de gel des conteneurs) ; fermeture d'Outlook et reports accordés 
 volume, la ligne d'un volume sous le seuil en orange ; prochaine exécution ou suspension. Le bouton
 *Copier* met ce texte dans le presse-papiers, pour l'envoyer au support. La rubrique machine n'y
 figure pas : elle reste réservée au bilan. Sous Linux et macOS, `kura-agent status` affiche les
-mêmes informations.
+mêmes informations. Un second onglet, **30 derniers jours**, lit `history.jsonl` et donne le
+résumé et le tableau des jobs de `kura-agent history` (voir « Historique des exécutions »),
+calculés par le même paquet : exécutions prévues et manquées, résultats, réussite, plus long trou
+sans sauvegarde réussie, durées ; *Copier* copie l'onglet affiché.
 
 **Modifier la configuration.** L'entrée porte le bouclier UAC ; tous les comptes de `tray.users`
 la voient, l'invite UAC décide (un compte standard saisit des identifiants d'administrateur).
@@ -1571,10 +1574,10 @@ internal/lock/      verrou d'exécution (run.lock)
 internal/machine/   système de la machine pour le bilan (registre, os-release, sw_vers), un fichier par système
 internal/diskfree/  espace libre et taille d'un volume, racine ou point de montage
 internal/state/     status.json, history.jsonl, locked.json, suspend.json et suspensions.jsonl
-internal/history/   bilan d'une période tiré de history.jsonl : prévues et manquées, taux, trous, durées, jobs, préparations
+internal/history/   bilan d'une période tiré de history.jsonl : prévues et manquées, taux, trous, durées, jobs, préparations ; texte (text.go) partagé par kura-agent history et l'icône
 internal/report/    bilan vers healthchecks (texte, text.go) ou webhook (JSON, schéma 2), file d'attente pending
 internal/ipc/       dialogue run ↔ icône : messages JSON, canal nommé par session
-internal/tray/      icône : modèle d'affichage (portable), interface Win32, fenêtre de détails (details.go portable), éditeur de configuration
+internal/tray/      icône : modèle d'affichage (portable), interface Win32, fenêtre de détails et son onglet « 30 derniers jours » (details.go portable), éditeur de configuration
 internal/confedit/  modification de la configuration : différences, secrets en clair, copies .bak, champs changés
 internal/creds/     coffre de secrets (DPAPI sous Windows, systemd-creds sous Linux, trousseau sous macOS)
 internal/platform/  fonctions dépendantes du système : ce qui est écrit pour chacun, « non pris en charge »
