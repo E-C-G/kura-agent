@@ -2,8 +2,6 @@
 package state
 
 import (
-	"bufio"
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -39,10 +37,12 @@ func Worst(results ...string) string {
 
 // Status est le contenu de status.json.
 type Status struct {
-	State       string     `json:"state"` // running | idle
-	RunID       string     `json:"run_id"`
-	Result      string     `json:"result,omitempty"`
-	DryRun      bool       `json:"dry_run,omitempty"`
+	State  string `json:"state"` // running | idle
+	RunID  string `json:"run_id"`
+	Result string `json:"result,omitempty"`
+	DryRun bool   `json:"dry_run,omitempty"`
+	// Partial : exécution lancée avec --job, tous les jobs configurés n'ont pas tourné.
+	Partial     bool       `json:"partial,omitempty"`
 	StartedAt   time.Time  `json:"started_at"`
 	EndedAt     *time.Time `json:"ended_at,omitempty"`
 	LastSuccess *time.Time `json:"last_success,omitempty"` // tous les jobs configurés réussis
@@ -224,47 +224,71 @@ func Read(path string) (*Status, error) {
 	return &s, nil
 }
 
-// HistoryLimit est le nombre d'exécutions gardées dans history.jsonl.
-const HistoryLimit = 500
+// HistoryMaxLines borne history.jsonl quelle que soit la durée de conservation :
+// une sauvegarde par heure pendant 365 jours donne environ 8 760 lignes.
+const HistoryMaxLines = 20000
 
-// AppendHistory ajoute une exécution à l'historique et le borne à HistoryLimit lignes.
-func AppendHistory(path string, s Status) error {
+// HistoryPurge dit ce qu'AppendHistory a retiré.
+type HistoryPurge struct {
+	Expired int // lignes d'exécutions de plus de keepDays jours
+	Capped  int // lignes retirées au-delà de HistoryMaxLines, malgré la durée
+}
+
+// AppendHistory ajoute une exécution à l'historique et retire les lignes des
+// exécutions de plus de keepDays jours (0 : aucune limite de durée) comptés depuis
+// now, puis les plus anciennes au-delà de HistoryMaxLines. Une ligne illisible est
+// gardée tant qu'une ligne lisible plus récente ne la rend pas vieille : l'ordre du
+// fichier fait foi.
+func AppendHistory(path string, s Status, keepDays int, now time.Time) (HistoryPurge, error) {
+	var purge HistoryPurge
 	line, err := json.Marshal(s)
 	if err != nil {
-		return err
+		return purge, err
 	}
-	var lines [][]byte
-	if data, err := readFile(path); err == nil {
-		sc := bufio.NewScanner(bytes.NewReader(data))
-		sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-		for sc.Scan() {
-			if l := bytes.TrimSpace(sc.Bytes()); len(l) > 0 {
-				lines = append(lines, append([]byte(nil), l...))
+	lines := readLines(path)
+	if keepDays > 0 {
+		limit := now.AddDate(0, 0, -keepDays)
+		// Dernière ligne trop vieille : elle et tout ce qui la précède partent.
+		cut := 0
+		for i, l := range lines {
+			var h struct {
+				StartedAt time.Time `json:"started_at"`
+			}
+			if json.Unmarshal(l, &h) == nil && !h.StartedAt.IsZero() && h.StartedAt.Before(limit) {
+				cut = i + 1
 			}
 		}
+		purge.Expired = cut
+		lines = lines[cut:]
 	}
 	lines = append(lines, line)
-	if len(lines) > HistoryLimit {
-		lines = lines[len(lines)-HistoryLimit:]
+	if len(lines) > HistoryMaxLines {
+		purge.Capped = len(lines) - HistoryMaxLines
+		lines = lines[purge.Capped:]
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
+	return purge, writeLines(path, ".history-*.tmp", lines)
+}
+
+// ReadHistory relit history.jsonl sans verrou : AppendHistory remplace le fichier par
+// renommage, la lecture voit toujours une version complète. Une ligne illisible
+// (ancien format, coupure) est sautée et comptée. Fichier absent : os.ErrNotExist.
+func ReadHistory(path string) (runs []Status, unreadable int, err error) {
+	data, err := readFile(path)
+	// Sous Windows, l'ouverture peut échouer l'instant d'un remplacement : réessayée.
+	for i := 1; err != nil && !errors.Is(err, os.ErrNotExist) && i <= 5; i++ {
+		time.Sleep(time.Duration(20*i) * time.Millisecond)
+		data, err = readFile(path)
 	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".history-*.tmp")
 	if err != nil {
-		return err
+		return nil, 0, err
 	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(append(bytes.Join(lines, []byte("\n")), '\n')); err != nil {
-		tmp.Close()
-		return err
+	for _, l := range splitLines(data) {
+		var s Status
+		if json.Unmarshal(l, &s) != nil || s.StartedAt.IsZero() {
+			unreadable++
+			continue
+		}
+		runs = append(runs, s)
 	}
-	if err := tmp.Chmod(0o644); err != nil { // lisible par tous, comme status.json
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return rename(tmp.Name(), path)
+	return runs, unreadable, nil
 }

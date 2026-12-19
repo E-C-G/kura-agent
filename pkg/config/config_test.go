@@ -449,3 +449,22 @@ func TestDurationDays(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoryDays(t *testing.T) {
+	base := strings.Replace(minimal, "%s", "E:/", 1)
+	c, err := Parse([]byte(base), LoadOptions{Env: testEnv()})
+	if err != nil || c.Logging.HistoryDays != 365 || c.Logging.RetentionDays != 90 {
+		t.Fatalf("défauts : %+v, %v", c.Logging, err)
+	}
+	c, err = Parse([]byte(base+"logging:\n  retention_days: 400\n"), LoadOptions{Env: testEnv()})
+	if err != nil || c.Logging.HistoryDays != 400 {
+		t.Errorf("history_days absent suit retention_days au-delà de 365 : %+v, %v", c.Logging, err)
+	}
+	if err := parseWith(t, base+"logging:\n  history_days: 730\n", LoadOptions{}); err != nil {
+		t.Errorf("730 jours refusés : %v", err)
+	}
+	err = parseWith(t, base+"logging:\n  retention_days: 90\n  history_days: 30\n", LoadOptions{})
+	if err == nil || !strings.Contains(err.Error(), "logging.history_days") {
+		t.Errorf("history_days inférieur à retention_days accepté : %v", err)
+	}
+}

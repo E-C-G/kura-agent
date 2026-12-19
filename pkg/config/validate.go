@@ -422,6 +422,9 @@ func (c *Config) Validate(opt ValidateOptions) error {
 	if c.Logging.RetentionDays < 1 {
 		add("logging.retention_days", "au moins 1 jour")
 	}
+	if c.Logging.HistoryDays < c.Logging.RetentionDays {
+		add("logging.history_days", "au moins logging.retention_days (%d jours) : chaque journal détaillé garde sa ligne d'historique", c.Logging.RetentionDays)
+	}
 
 	if len(errs) > 0 {
 		return errs

@@ -193,7 +193,7 @@ func Run(ctx context.Context, cfg *config.Config, opt Options, d Deps) (state.St
 	log := slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{Level: levelOf(cfg.Logging.Level)}))
 
 	r := &run{cfg: cfg, opt: opt, d: d, log: log, runDir: runDir}
-	r.st = state.Status{State: "running", RunID: runID, DryRun: opt.DryRun, StartedAt: start}
+	r.st = state.Status{State: "running", RunID: runID, DryRun: opt.DryRun, Partial: len(jobs) != len(cfg.Jobs), StartedAt: start}
 	if prev, err := state.Read(d.StatusFile); err != nil {
 		log.Warn("état précédent illisible, il sera remplacé", "err", err)
 	} else if prev != nil {
@@ -349,8 +349,11 @@ func Run(ctx context.Context, cfg *config.Config, opt Options, d Deps) (state.St
 		}
 	}
 	r.save()
-	if err := state.AppendHistory(d.HistoryFile, r.st); err != nil {
+	if purge, err := state.AppendHistory(d.HistoryFile, r.st, cfg.Logging.HistoryDays, end); err != nil {
 		log.Warn("historique non mis à jour", "err", err)
+	} else if purge.Capped > 0 {
+		log.Warn("history.jsonl dépasse la taille maximale : lignes les plus anciennes retirées malgré logging.history_days",
+			"lignes", purge.Capped, "maximum", state.HistoryMaxLines, "history_days", cfg.Logging.HistoryDays)
 	}
 	purgeRuns(d.RunsDir, cfg.Logging.RetentionDays, end, log)
 	if d.Reporter != nil {

@@ -52,7 +52,10 @@ le code `*_windows.go` ne se teste pas ici.
   `docker_volume`, gpg, age). `internal/docker/` : API Docker Engine par socket Unix.
 - `internal/restore/` : versions du bucket (SDK AWS), état à une date, écriture confinée.
 - `internal/report/` : bilan healthchecks/webhook, file d'attente `pending`.
-- `internal/state/` : `status.json`, `history.jsonl`, quarantaine, suspension.
+- `internal/state/` : `status.json`, `history.jsonl` (`logging.history_days`), quarantaine, suspension
+  (`suspend.json`, journal `suspensions.jsonl`).
+- `internal/history/` : bilan d'une période tiré de `history.jsonl` (`kura-agent history`, réutilisé
+  par l'icône et les évolutions à venir).
 - `internal/selfupdate/` : releases GitHub, attestation vérifiée (sigstore-go), remplacement, retour.
 - `internal/confedit/` : différences, secrets en clair, copies `.bak`, exclusions.
 - `internal/creds/` : coffre (DPAPI, systemd-creds, trousseau macOS).
