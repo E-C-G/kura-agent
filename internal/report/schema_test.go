@@ -50,7 +50,7 @@ func readmeRunFinished(t *testing.T) map[string]any {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, m := range regexp.MustCompile("(?s)```json\n(.*?)```").FindAllSubmatch(data, -1) {
+	for _, m := range regexp.MustCompile("(?s)```json\r?\n(.*?)```").FindAllSubmatch(data, -1) {
 		if bytes.Contains(m[1], []byte(`"run_finished"`)) {
 			var v map[string]any
 			if err := json.Unmarshal(m[1], &v); err != nil {
