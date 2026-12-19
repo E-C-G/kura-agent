@@ -1,11 +1,14 @@
 package tray
 
 import (
+	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"text/tabwriter"
 	"time"
 
+	"github.com/E-C-G/kura-agent/internal/history"
 	"github.com/E-C-G/kura-agent/internal/report"
 	"github.com/E-C-G/kura-agent/internal/schedtask"
 	"github.com/E-C-G/kura-agent/internal/state"
@@ -136,5 +139,62 @@ func Details(st *state.Status, cfg *config.Config, susp *state.Suspension, now t
 	case st.NextRun != nil && st.NextRun.After(now):
 		fmt.Fprintf(&b, "Prochaine exécution : %s\n", report.DayTime(*st.NextRun))
 	}
+	return b.String()
+}
+
+// HistoryTab : titre de l'onglet du bilan de la période.
+const HistoryTab = "30 derniers jours"
+
+// HistoryInput : ce que lit l'onglet « 30 derniers jours ».
+type HistoryInput struct {
+	HistoryFile string         // history.jsonl
+	SuspendFile string         // suspend.json (et suspensions.jsonl à côté)
+	Status      *state.Status  // exécution en cours éventuelle
+	Config      *config.Config // planification et jobs ; nil si illisible
+	Host        string
+	Now         time.Time
+}
+
+// HistoryDetails : texte de l'onglet « 30 derniers jours » : résumé de la période et
+// tableau des jobs, calculés par internal/history comme kura-agent history.
+func HistoryDetails(in HistoryInput) string {
+	runs, unreadable, err := state.ReadHistory(in.HistoryFile)
+	switch {
+	case errors.Is(err, os.ErrNotExist) || (err == nil && len(runs) == 0 && unreadable == 0):
+		return "Aucune exécution n'est encore enregistrée dans l'historique de ce poste."
+	case err != nil:
+		return "Historique illisible : " + err.Error()
+	case len(runs) == 0:
+		return fmt.Sprintf("Historique illisible : aucune des %d lignes n'est lisible.", unreadable)
+	}
+	opt := history.Options{Now: in.Now, From: in.Now.AddDate(0, 0, -30), Runs: 0}
+	if in.Config != nil {
+		s := in.Config.Schedule
+		opt.Schedule = &s
+		opt.ConfiguredJobs = []string{}
+		for _, j := range in.Config.Jobs {
+			opt.ConfiguredJobs = append(opt.ConfiguredJobs, j.ID)
+		}
+	}
+	cur, _ := state.ReadSuspension(in.SuspendFile)
+	opt.Suspensions = history.SuspensionIntervals(state.ReadSuspensionLog(in.SuspendFile), cur, runs)
+	if st := in.Status; st != nil && st.State == "running" {
+		t := st.StartedAt
+		opt.RunningSince = &t
+	}
+	rep := history.Compute(runs, unreadable, opt)
+	rep.Host = in.Host
+	if in.Config == nil {
+		rep.Warnings = append(rep.Warnings, "configuration illisible, exécutions prévues non calculées")
+	}
+	if av := rep.Period.AvailableSince; av != nil {
+		rep.Warnings = append(rep.Warnings, "historique disponible depuis le "+av.In(in.Now.Location()).Format("02/01/2006"))
+	}
+	var b strings.Builder
+	history.WriteText(&b, rep, history.TextOptions{LastDays: true, Location: in.Now.Location()})
+	if unreadable > 0 {
+		fmt.Fprintf(&b, "\n%s\n", history.Plural(unreadable, "ligne illisible ignorée", "lignes illisibles ignorées"))
+	}
+	b.WriteString("\nDétail, autre période, liste des exécutions : kura-agent history (--days 90, --runs all, --json).\n")
 	return b.String()
 }

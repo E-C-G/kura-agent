@@ -118,3 +118,31 @@ func TestDetailsMenuAndText(t *testing.T) {
 		t.Errorf("suspension : %q", got)
 	}
 }
+
+// EVO-20 lot 2 : onglet « 30 derniers jours », mêmes chiffres que kura-agent history.
+func TestHistoryDetails(t *testing.T) {
+	dir := t.TempDir()
+	hist := dir + "/history.jsonl"
+	in := HistoryInput{HistoryFile: hist, SuspendFile: dir + "/suspend.json", Config: cfg(), Host: "SRV01", Now: now}
+	if got := HistoryDetails(in); !strings.Contains(got, "Aucune exécution") {
+		t.Errorf("historique absent : %q", got)
+	}
+	start := now.AddDate(0, 0, -3)
+	for i := 0; i < 3; i++ {
+		st := *okStatus(start.Add(time.Duration(i) * 24 * time.Hour))
+		st.StartedAt = st.EndedAt.Add(-17 * time.Minute)
+		st.Jobs = []state.JobStatus{{ID: "data", Name: "Données", Result: state.ResultOK, Uploaded: 10, Attempts: 1, DurationS: 600}}
+		if _, err := state.AppendHistory(hist, st, 365, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := HistoryDetails(in)
+	for _, want := range []string{"SRV01 – ", "historique disponible depuis le", "Réussite", "Plus long trou", "Job", "kura-agent history"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%q absent de :\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "Dernières exécutions") || strings.Contains(got, "Préparation ") {
+		t.Errorf("l'onglet ne montre que le résumé et les jobs :\n%s", got)
+	}
+}
