@@ -61,6 +61,10 @@ type Payload struct {
 	NextRun        *time.Time    `json:"next_run,omitempty"`
 	SuspendedUntil *time.Time    `json:"suspended_until,omitempty"`
 	PreTasks       []PreTaskPart `json:"pre_tasks,omitempty"`
+	// Machine et Disks : absents avec notify.report.include_machine: false.
+	Machine  *state.Machine `json:"machine,omitempty"`
+	Disks    []state.Disk   `json:"disks,omitempty"`
+	Warnings []string       `json:"warnings,omitempty"` // avertissements sans effet sur result
 }
 
 // PreTaskPart résume une pré-tâche (fermeture d'Outlook) dans le bilan.
@@ -137,6 +141,10 @@ func NewPayload(st state.Status, full bool, o Options) Payload {
 		Partial: !full, Message: st.Message, StartedAt: st.StartedAt, EndedAt: st.EndedAt,
 		LastSuccess: st.LastSuccess, AgentVersion: o.Version, Jobs: []JobPart{},
 		DurationS: st.DurationS, Phases: st.Phases, NextRun: st.NextRun, SuspendedUntil: st.SuspendedUntil,
+		Warnings: st.Warnings,
+	}
+	if !o.HideMachine {
+		p.Machine, p.Disks = st.Machine, st.Disks
 	}
 	if p.AgentVersion == "" {
 		p.AgentVersion = "dev"

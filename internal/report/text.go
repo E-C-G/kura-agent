@@ -82,6 +82,24 @@ func headLines(st state.Status, o Options) []string {
 	if o.Host != "" {
 		l1 += " sur " + o.Host
 	}
+	if m := st.Machine; m != nil && !o.HideMachine {
+		var p []string
+		if m.OSName != "" {
+			p = append(p, m.OSName)
+		}
+		if m.OSBuild != "" && m.OS != "linux" { // Linux : la version est déjà dans le nom
+			p = append(p, "build "+m.OSBuild)
+		}
+		if m.Kernel != "" && m.OS == "linux" {
+			p = append(p, "noyau "+m.Kernel)
+		}
+		if m.AWSCLIVersion != "" {
+			p = append(p, "CLI AWS "+m.AWSCLIVersion)
+		}
+		if len(p) > 0 {
+			l1 += " (" + strings.Join(p, ", ") + ")"
+		}
+	}
 	lines := []string{l1}
 
 	var parts []string
@@ -111,6 +129,24 @@ func headLines(st state.Status, o Options) []string {
 	}
 	if len(parts) > 0 {
 		lines = append(lines, strings.Join(parts, " ; "))
+	}
+	switch {
+	case len(st.Disks) > 0 && !o.HideMachine:
+		var d []string
+		for _, k := range st.Disks {
+			pct := 0.0
+			if k.TotalBytes > 0 {
+				pct = math.Floor(float64(k.FreeBytes) * 100 / float64(k.TotalBytes))
+			}
+			e := fmt.Sprintf("%s %s (%.0f %%)", VolumeLabel(k.Path), Gigabytes(k.FreeBytes), pct)
+			if k.Low {
+				e += " ← attention"
+			}
+			d = append(d, e)
+		}
+		lines = append(lines, "Espace libre : "+strings.Join(d, " ; "))
+	case len(st.Warnings) > 0:
+		lines = append(lines, "Attention : "+strings.Join(st.Warnings, " ; "))
 	}
 	return lines
 }
@@ -208,4 +244,37 @@ func jobLine(j state.JobStatus, withMessage bool) string {
 		l += " — " + j.Message
 	}
 	return l + "\n"
+}
+
+// DiskWarning : « D: 3,2 Go libres sur 932 Go (0 %) ».
+func DiskWarning(d state.Disk) string {
+	pct := 0.0
+	if d.TotalBytes > 0 {
+		pct = math.Floor(float64(d.FreeBytes) * 100 / float64(d.TotalBytes))
+	}
+	return fmt.Sprintf("%s %s libres sur %s (%.0f %%)", VolumeLabel(d.Path), Gigabytes(d.FreeBytes), Gigabytes(d.TotalBytes), pct)
+}
+
+// VolumeLabel : « C:\ » → « C: » ; un point de montage reste tel quel.
+func VolumeLabel(p string) string {
+	if len(p) == 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/') {
+		return p[:2]
+	}
+	if len(p) > 1 {
+		return strings.TrimRight(p, `\/`)
+	}
+	return p
+}
+
+// Gigabytes : « 3,2 Go », « 38 Go », « 512 Mo » (puissances de 1024, virgule décimale).
+func Gigabytes(b uint64) string {
+	const gb, mb = 1 << 30, 1 << 20
+	switch g := float64(b) / gb; {
+	case g >= 10:
+		return fmt.Sprintf("%.0f Go", g)
+	case g >= 1:
+		return strings.Replace(fmt.Sprintf("%.1f Go", g), ".", ",", 1)
+	default:
+		return fmt.Sprintf("%.0f Mo", float64(b)/mb)
+	}
 }

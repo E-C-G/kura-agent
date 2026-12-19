@@ -136,11 +136,12 @@ type bench struct {
 	trays       Trays
 	smu         sync.Mutex
 	quarantined []string
-	docker      func(socket string) prepare.DockerAPI // docker_volume (nil : aucun)
-	paused      string                                // fichier de reprise du gel
-	zip         prepare.Runner                        // outil des préparations ; nil : aucun
-	now         func() time.Time                      // horloge ; nil : time.Now
-	suspend     string                                // suspend.json ; vide : aucun
+	docker      func(socket string) prepare.DockerAPI        // docker_volume (nil : aucun)
+	paused      string                                       // fichier de reprise du gel
+	zip         prepare.Runner                               // outil des préparations ; nil : aucun
+	now         func() time.Time                             // horloge ; nil : time.Now
+	suspend     string                                       // suspend.json ; vide : aucun
+	diskUsage   func(string) (string, uint64, uint64, error) // espace libre ; nil : vrai disque
 }
 
 func newBench(t *testing.T) *bench {
@@ -206,6 +207,7 @@ func (b *bench) run(ctx context.Context, opt Options) state.Status {
 		PausedFile:    b.paused,
 		LockedFile:    filepath.Join(b.dir, "locked.json"),
 		SuspendFile:   b.suspend,
+		DiskUsage:     b.diskUsage,
 		Now:           b.now,
 	})
 	if err != nil {

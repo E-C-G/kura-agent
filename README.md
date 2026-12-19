@@ -24,7 +24,7 @@ Console d'administration associée : [E-C-G/kura-ctl](https://github.com/E-C-G/k
 | 8 | Préparations avant les jobs : archive zip (lot 1) ; exports de bases (lot 2), chiffrement gpg et age (lot 3) | **fait** |
 | 9 | Volumes Docker (`docker_volume`, Linux) : gel des conteneurs, archive, reprise après un arrêt brutal (lot 1) ; console (lot 2) | lot 1 **fait** |
 | 10 | Modifier la configuration installée : `config apply`, éditeur de l'icône après l'invite UAC (lot 1) ; aides (exclure un fichier en échec, simulation) (lot 2) | lot 1 **fait** |
-| 11 | Bilan plus complet (EVO-19) : durées, phases, tentatives, gel Docker, pré-tâches, prochaine exécution, schéma 2 du webhook (lot 1) ; machine et espace libre (lot 2) ; icône (lot 3) | lot 1 **fait** |
+| 11 | Bilan plus complet (EVO-19) : durées, phases, tentatives, gel Docker, pré-tâches, prochaine exécution, schéma 2 du webhook (lot 1) ; machine, espace libre et seuil, `include_machine` (lot 2) ; icône (lot 3) | lots 1 et 2 **faits** |
 
 Commandes disponibles : `run`, `validate`, `status`, `credentials`, `import`, `install`, `config`,
 `uninstall`, `suspend`, `tray`, `self-update`, `restore`, `version`.
@@ -555,11 +555,12 @@ notify:
 | Fin en erreur, garde-fou, job sauté, annulation | `<url>/fail?rid=…` |
 
 - Le même `rid` relie le début et la fin. Le corps de la fin, visible dans le journal du check
-  (10 ko au plus), commence par deux lignes de tête puis donne le résumé :
+  (10 ko au plus), commence par trois lignes de tête puis donne le résumé :
 
   ```text
-  kura-agent 0.24.0 sur SRV01
+  kura-agent 0.24.0 sur SRV01 (Windows Server 2022 Standard, build 20348.2849, CLI AWS 2.27.3)
   Durée 17 min 13 s (pré-tâches 12 s, préparations 4 min, jobs 13 min) ; prochaine exécution dim. 25/10 22:30
+  Espace libre : C: 38 Go (16 %) ; D: 3,2 Go (0 %) ← attention
   kura-agent 2026-10-24_2230 : ok (code 0)
   pré-tâche outlook.exe : ok, 2 trouvé(s), 2 arrêté(s), 2 fermé(s) depuis l'icône, 1 report accordé
   préparation compta-db (db_export) : ok, 0 fichier(s), 52428800 octet(s), 41 s
@@ -571,8 +572,26 @@ notify:
 - healthchecks alerte aussi quand **aucun** signal n'arrive à l'heure prévue : serveur éteint,
   tâche désactivée. Régler la période et le délai de grâce du check sur la planification.
 - Une exécution partielle (`--job`) ne touche pas au check : ni début, ni fin.
+- Un espace libre faible ne fait jamais passer le check en échec : il apparaît sur la troisième
+  ligne (`← attention`), et seulement là.
 - `kura-agent validate` envoie un signal `<url>/log`, qui s'inscrit au journal du check sans changer
   son état.
+
+### Seuil d'espace libre
+
+```yaml
+notify:
+  disk_free_warning:
+    percent: 10        # 0 : pas de seuil en pourcentage
+    min: 5GB           # 0 : pas de seuil en volume
+```
+
+Le bilan avertit quand un volume utilisé (zone de préparation, sources des jobs) passe sous
+**les deux** seuils, autrement dit sous le plus petit des deux : sur un disque de 1 To, sous
+5 Go libres ; sur un disque de 30 Go, sous 3 Go. Sans ce bloc : 10 % et 5 GB. Les deux valeurs
+sont facultatives ; unités `MB`, `GB`, `TB` (puissances de 1024, comme l'Explorateur) ; une
+valeur sans unité autre que `0` est refusée par `validate`. L'avertissement ne change ni le
+résultat, ni le code de sortie, ni l'état du check.
 
 ### Webhook générique (Make, n8n…)
 
@@ -622,7 +641,17 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
   "suspended_until": "2026-10-25T08:00:00+02:00",
   "pre_tasks": [
     { "process": "outlook.exe", "result": "ok", "found": 2, "closed": 2, "graceful": 2, "postponed": 1 }
-  ]
+  ],
+  "machine": {
+    "os": "windows", "os_name": "Windows Server 2022 Standard", "os_build": "20348.2849",
+    "arch": "amd64", "boot_time": "2026-10-12T07:41:00+02:00",
+    "aws_cli_version": "2.27.3", "time_zone": "Europe/Paris"
+  },
+  "disks": [
+    { "path": "C:\\", "free_bytes": 41234567168, "total_bytes": 254721126400, "used_by": ["staging", "data"] },
+    { "path": "D:\\", "free_bytes": 3435973836, "total_bytes": 1000202273280, "used_by": ["outlook"], "low": true }
+  ],
+  "warnings": ["D: 3,2 Go libres sur 932 Go (0 %)"]
 }
 ```
 
@@ -649,6 +678,25 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
   - `next_run` : prochain déclenchement planifié, à l'heure de la machine ; `suspended_until`
     pendant une suspension (`kura-agent suspend`), `next_run` étant alors le premier
     déclenchement après elle.
+  - `machine` : `os` (`windows`, `linux`, `darwin`), `os_name` (« Windows 11 Pro 24H2 »,
+    « Debian 12 », « macOS 15.2 »), `os_build`, `kernel` (Linux et macOS), `arch`, `boot_time`,
+    `aws_cli_version`, `time_zone`. Lus dans le registre `CurrentVersion` (Windows),
+    `/etc/os-release`, `uname` et `/proc/stat` (Linux), `/usr/bin/sw_vers` (macOS), et
+    `aws --version`. Une valeur illisible est omise, jamais devinée, et ne fait jamais échouer
+    l'exécution.
+  - `disks` : un par volume distinct, la zone de préparation d'abord : `path` (lettre de lecteur
+    ou point de montage), `free_bytes`, `total_bytes`, `used_by` (`staging` et identifiants
+    des jobs dont la source est sur ce volume), `low` quand il passe sous le seuil de
+    `notify.disk_free_warning`.
+  - `warnings` : avertissements qui ne changent ni `result`, ni le code de sortie, ni l'état du
+    check healthchecks, comme « D: 3,2 Go libres sur 932 Go (0 %) ».
+- **Confidentialité.** Le bilan part chez un tiers et se limite au suivi : nom de la machine,
+  système et version, architecture, date de démarrage, lettres de lecteur ou points de montage,
+  espace libre, durées, noms des jobs et des processus fermés. Jamais d'adresse IP ou MAC, de
+  nom de compte, de chemin sous les sources, de numéro de série ou d'identifiant matériel, de clé
+  de produit ni de liste des logiciels. `include_machine: false` sous `notify.report` retire
+  `machine` et `disks` (et leurs lignes du texte healthchecks) ; l'avertissement d'espace libre
+  reste.
 - Les bilans gardés dans `pending\` (voir plus bas) repartent tels qu'ils ont été écrits, seul
   `sent_at` change : un bilan de version 1 resté en attente pendant la mise à jour reste de
   version 1.
@@ -784,11 +832,12 @@ Le format est défini dans `pkg/pack`, importé par la console : un seul code fa
 
 Dans `status.json`, `last_success` n'avance que si **tous** les jobs configurés ont réussi (OK ou
 avertissement) ; un job sauté ou une exécution partielle (`--job`) ne compte pas.
-`job_last_success` donne la dernière réussite de chaque job. `duration_s`, `phases`, `next_run`
-et `suspended_until` (voir « Webhook générique ») y sont aussi, comme dans `history.jsonl`, et
+`job_last_success` donne la dernière réussite de chaque job. `duration_s`, `phases`, `next_run`,
+`suspended_until`, `machine`, `disks` et `warnings` (voir « Webhook générique ») y sont aussi,
+quel que soit `include_machine`, comme dans `history.jsonl`, et
 `guard_s` pour chaque job : la durée du parcours de la source et de la simulation se lit là
-plutôt que dans `run.log`. `kura-agent status` affiche la durée, ses phases et la prochaine
-exécution.
+plutôt que dans `run.log`. `kura-agent status` affiche la durée, ses phases, la prochaine
+exécution, la machine et l'espace libre de chaque volume.
 
 Un job dont la source ne se résout pas sur la machine (`${PROFILE:bob}` d'un compte supprimé, variable
 absente) finit seul en erreur : les autres jobs s'exécutent. `validate` et `install` le signalent.
@@ -1398,6 +1447,8 @@ internal/guard/     comptage des sources, seuils du garde-fou
 internal/procs/     recherche et arrêt de processus toutes sessions
 internal/execx/     lancement d'aws.exe sans fenêtre, arrêt garanti
 internal/lock/      verrou d'exécution (run.lock)
+internal/machine/   système de la machine pour le bilan (registre, os-release, sw_vers), un fichier par système
+internal/diskfree/  espace libre et taille d'un volume, racine ou point de montage
 internal/state/     status.json, history.jsonl, locked.json
 internal/report/    bilan vers healthchecks (texte, text.go) ou webhook (JSON, schéma 2), file d'attente pending
 internal/ipc/       dialogue run ↔ icône : messages JSON, canal nommé par session

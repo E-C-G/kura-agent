@@ -35,6 +35,11 @@ notify:
   report:
     type: healthchecks
     url: credential:hc-url
+    # include_machine: false   # retire du bilan les rubriques machine et disks
+  # Avertissement quand un volume utilisé passe sous les deux seuils (0 : seuil désactivé).
+  # disk_free_warning:
+  #   percent: 10
+  #   min: 5GB
 
 # Recherche des nouvelles versions (kura-agent self-update --check) : connexion à
 # api.github.com. La tâche planifiée tourne sous le compte système, sans le proxy de

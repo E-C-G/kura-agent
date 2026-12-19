@@ -40,10 +40,13 @@ type Options struct {
 	Profile    string // profile.name de la configuration
 	Bucket     string // profile.bucket
 	PendingDir string // bilans webhook non envoyés, renvoyés la fois suivante
-	Client     *http.Client
-	Sleep      func(ctx context.Context, d time.Duration) error
-	Backoff    []time.Duration // attente avant chaque nouvelle tentative ; défaut 5 s puis 15 s
-	Now        func() time.Time
+	// HideMachine retire du bilan les rubriques machine et disks
+	// (notify.report.include_machine: false).
+	HideMachine bool
+	Client      *http.Client
+	Sleep       func(ctx context.Context, d time.Duration) error
+	Backoff     []time.Duration // attente avant chaque nouvelle tentative ; défaut 5 s puis 15 s
+	Now         func() time.Time
 }
 
 func (o *Options) defaults() {

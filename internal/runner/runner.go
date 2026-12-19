@@ -14,12 +14,14 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/E-C-G/kura-agent/internal/awscli"
+	"github.com/E-C-G/kura-agent/internal/diskfree"
 	"github.com/E-C-G/kura-agent/internal/execx"
 	"github.com/E-C-G/kura-agent/internal/guard"
 	"github.com/E-C-G/kura-agent/internal/ipc"
@@ -109,6 +111,11 @@ type Deps struct {
 	// SuspendFile : suspension de la planification (suspend.json), pour annoncer la
 	// prochaine exécution ; vide : pas de suspension lue.
 	SuspendFile string
+	// Machine : système de la machine (machine.Collect), recopié dans le bilan ; nil : omis.
+	Machine *state.Machine
+	// DiskUsage lit le volume (racine ou point de montage), l'espace libre et la taille
+	// d'un dossier ; nil : diskfree.
+	DiskUsage func(dir string) (volume string, free, total uint64, err error)
 
 	Now        func() time.Time                                 // défaut : time.Now
 	Sleep      func(ctx context.Context, d time.Duration) error // défaut : attente annulable
@@ -320,6 +327,8 @@ func Run(ctx context.Context, cfg *config.Config, opt Options, d Deps) (state.St
 	}
 	r.st.Phases = &ph
 	r.schedule(end)
+	r.st.Machine = d.Machine
+	r.disks()
 	if !opt.DryRun {
 		// Dernière réussite par job : seuls les jobs réellement synchronisés comptent.
 		allDone := len(jobs) == len(cfg.Jobs)
@@ -401,6 +410,62 @@ type run struct {
 	recovered string
 	// postTasksS : temps passé dans les post-tâches, faites en cours ou en fin d'exécution.
 	postTasksS float64
+}
+
+// disks relève l'espace libre des volumes utilisés : celui de la zone de préparation
+// d'abord (une archive qui ne tient plus fera échouer la prochaine préparation), puis
+// les sources des jobs. Un volume qui passe sous le seuil de
+// notify.disk_free_warning donne un avertissement, sans changer le résultat.
+func (r *run) disks() {
+	r.st.Disks, r.st.Warnings = nil, nil
+	usage := r.d.DiskUsage
+	if usage == nil {
+		usage = diskUsage
+	}
+	index := map[string]int{}
+	note := func(dir, user string) {
+		if dir == "" {
+			return
+		}
+		vol, free, total, err := usage(dir)
+		if err != nil || vol == "" || total == 0 {
+			return // volume illisible : omis, jamais une erreur
+		}
+		key := strings.ToLower(vol)
+		i, ok := index[key]
+		if !ok {
+			i = len(r.st.Disks)
+			index[key] = i
+			r.st.Disks = append(r.st.Disks, state.Disk{Path: vol, FreeBytes: free, TotalBytes: total, UsedBy: []string{}})
+		}
+		if !slices.Contains(r.st.Disks[i].UsedBy, user) {
+			r.st.Disks[i].UsedBy = append(r.st.Disks[i].UsedBy, user)
+		}
+	}
+	note(r.d.StagingDir, "staging")
+	for _, j := range r.cfg.Jobs {
+		if j.Unavailable == "" {
+			note(j.Source, j.ID)
+		}
+	}
+	for i := range r.st.Disks {
+		dk := &r.st.Disks[i]
+		if r.cfg.Notify.DiskFreeWarning.Low(dk.FreeBytes, dk.TotalBytes) {
+			dk.Low = true
+			msg := report.DiskWarning(*dk)
+			r.st.Warnings = append(r.st.Warnings, msg)
+			r.log.Warn("espace libre faible", "volume", dk.Path, "message", msg)
+		}
+	}
+}
+
+func diskUsage(dir string) (string, uint64, uint64, error) {
+	vol, err := diskfree.Volume(dir)
+	if err != nil {
+		return "", 0, 0, err
+	}
+	free, total, err := diskfree.Usage(dir)
+	return vol, free, total, err
 }
 
 // schedule note la prochaine exécution planifiée et la suspension en cours. Une

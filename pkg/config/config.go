@@ -302,6 +302,9 @@ func Listed(names []string, user string) bool {
 type Notify struct {
 	ToastOn []string `yaml:"toast_on"`
 	Report  *Report  `yaml:"report"`
+	// DiskFreeWarning : seuil d'espace libre sous lequel le bilan avertit (sans changer
+	// le résultat). Absent : 10 % ou 5 GB, le plus petit des deux.
+	DiskFreeWarning *DiskFreeWarning `yaml:"disk_free_warning"`
 	// Webhook est l'ancienne forme (v0.1.0) de report, toujours lue :
 	// une URL non vide équivaut à report: {type: webhook, …}.
 	Webhook *Webhook `yaml:"webhook"`
@@ -328,6 +331,127 @@ type Report struct {
 	URL   string `yaml:"url"`
 	Token string `yaml:"token"`
 	HMAC  bool   `yaml:"hmac"`
+	// IncludeMachine : le bilan porte les rubriques machine (système, architecture,
+	// démarrage, CLI AWS) et disks (espace libre). Absent : oui. false les retire, pour un
+	// client qui ne veut pas les voir sortir.
+	IncludeMachine *bool `yaml:"include_machine"`
+}
+
+// MachineIncluded indique si le bilan porte les rubriques machine et disks.
+func (r *Report) MachineIncluded() bool {
+	return r == nil || r.IncludeMachine == nil || *r.IncludeMachine
+}
+
+// DiskFreeWarning : seuils d'espace libre. 0 désactive un seuil ; percent absent vaut 10,
+// min absent vaut 5GB. Avec les deux seuils, l'avertissement part quand l'espace libre
+// passe sous le plus petit des deux.
+type DiskFreeWarning struct {
+	Percent *float64 `yaml:"percent"`
+	Min     *Size    `yaml:"min"`
+}
+
+// Seuils par défaut de DiskFreeWarning.
+const (
+	DefaultDiskFreePercent = 10
+	DefaultDiskFreeMin     = 5 * GB
+)
+
+// Thresholds renvoie le pourcentage et le volume minimal (octets) ; 0 : seuil désactivé.
+func (w *DiskFreeWarning) Thresholds() (percent float64, min int64) {
+	percent, min = DefaultDiskFreePercent, int64(DefaultDiskFreeMin)
+	if w == nil {
+		return
+	}
+	if w.Percent != nil {
+		percent = *w.Percent
+	}
+	if w.Min != nil {
+		min = w.Min.Bytes
+	}
+	return
+}
+
+// Low indique si free octets libres sur total passent sous le seuil.
+func (w *DiskFreeWarning) Low(free, total uint64) bool {
+	percent, min := w.Thresholds()
+	var limit float64
+	switch {
+	case percent > 0 && min > 0:
+		limit = mathMin(percent/100*float64(total), float64(min))
+	case percent > 0:
+		limit = percent / 100 * float64(total)
+	case min > 0:
+		limit = float64(min)
+	default:
+		return false
+	}
+	return float64(free) < limit
+}
+
+func mathMin(a, b float64) float64 {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+// Unités de Size (puissances de 1024, comme l'Explorateur Windows).
+const (
+	MB int64 = 1 << 20
+	GB int64 = 1 << 30
+	TB int64 = 1 << 40
+)
+
+// Size est un volume écrit avec son unité : 500MB, 5GB, 1TB ; 0 seul se passe d'unité.
+type Size struct {
+	Bytes int64
+	Raw   string
+}
+
+// ParseSize lit une Size ; une valeur sans unité (autre que 0) est refusée.
+func ParseSize(s string) (Size, error) {
+	t := strings.TrimSpace(s)
+	if t == "0" {
+		return Size{Raw: s}, nil
+	}
+	for _, u := range []struct {
+		suffix string
+		mult   int64
+	}{{"TB", TB}, {"GB", GB}, {"MB", MB}} {
+		if n, ok := strings.CutSuffix(strings.ToUpper(t), u.suffix); ok {
+			v, err := strconv.ParseFloat(strings.TrimSpace(n), 64)
+			if err != nil || v < 0 || v > 1e6 {
+				break
+			}
+			return Size{Bytes: int64(v * float64(u.mult)), Raw: s}, nil
+		}
+	}
+	return Size{}, fmt.Errorf("volume %q invalide : unité MB, GB ou TB attendue (ex. 5GB), ou 0", s)
+}
+
+// UnmarshalYAML implémente yaml.Unmarshaler.
+func (z *Size) UnmarshalYAML(n *yaml.Node) error {
+	var s string
+	if err := n.Decode(&s); err != nil {
+		return fmt.Errorf("ligne %d : volume attendu (ex. 5GB)", n.Line)
+	}
+	v, err := ParseSize(s)
+	if err != nil {
+		return fmt.Errorf("ligne %d : %v", n.Line, err)
+	}
+	*z = v
+	return nil
+}
+
+// MarshalYAML implémente yaml.Marshaler (utile à kura-ctl).
+func (z Size) MarshalYAML() (any, error) {
+	if z.Raw != "" {
+		return z.Raw, nil
+	}
+	if z.Bytes == 0 {
+		return "0", nil
+	}
+	return strconv.FormatInt(z.Bytes/MB, 10) + "MB", nil
 }
 
 // Webhook est l'ancienne forme de la destination du bilan.
