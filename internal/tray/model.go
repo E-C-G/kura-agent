@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/E-C-G/kura-agent/internal/report"
 	"github.com/E-C-G/kura-agent/internal/schedtask"
 	"github.com/E-C-G/kura-agent/internal/selfupdate"
 	"github.com/E-C-G/kura-agent/internal/state"
@@ -61,6 +62,8 @@ type View struct {
 	RunNowEnabled bool
 	ShowCancel    bool
 	ShowRestore   bool // « Restaurer mes fichiers… » : comptes de tray.users
+	ShowDetails   bool // « Détails de la dernière sauvegarde… » : comptes de tray.users
+	LowDisk       bool // un volume utilisé est sous le seuil d'espace libre
 
 	// Mise à jour : réservée aux administrateurs du poste.
 	UpdateTo        string // version plus récente disponible, attestée
@@ -72,7 +75,7 @@ type View struct {
 const dateFmt = "02/01 15:04"
 
 // Compute calcule l'affichage. Ordre de priorité : en cours, configuration invalide,
-// échec, suspendu, retard, avertissement, OK.
+// échec, suspendu, retard, espace disque faible, avertissement, OK.
 func Compute(in Input) View {
 	v := View{}
 	st := in.Status
@@ -83,7 +86,13 @@ func Compute(in Input) View {
 	v.LastLine = "Dernière sauvegarde : aucune"
 	if st != nil && st.LastSuccess != nil {
 		v.LastLine = "Dernière sauvegarde réussie : " + st.LastSuccess.Local().Format(dateFmt)
+		// Durée connue seulement si la dernière exécution est celle de cette réussite.
+		if st.EndedAt != nil && st.EndedAt.Equal(*st.LastSuccess) && st.DurationS > 0 {
+			v.LastLine += ", en " + shortDuration(st.DurationS)
+		}
 	}
+	low := lowDisks(in)
+	v.LowDisk = len(low) > 0
 	switch {
 	case v.Suspended:
 		v.NextLine = "Suspendue jusqu'au " + in.Suspension.Until.Local().Format(dateFmt)
@@ -118,6 +127,9 @@ func Compute(in Input) View {
 	case late(in):
 		v.Icon = IconLate
 		v.Tooltip = fmt.Sprintf("Aucune sauvegarde réussie depuis plus de %s", human(lateAfter(in)))
+	case v.LowDisk:
+		v.Icon = IconWarning
+		v.Tooltip = "Espace disque faible : " + strings.Join(low, ", ")
 	case st != nil && st.Result != "" && st.Result != state.ResultOK:
 		v.Icon = IconWarning
 		v.Tooltip = fmt.Sprintf("%s : %s", endOf(st).Format(dateFmt), reason(st))
@@ -135,6 +147,7 @@ func Compute(in Input) View {
 
 	v.ShowRunNow = allowed
 	v.ShowRestore = in.Config != nil && config.Listed(in.Config.Tray.Users, in.User)
+	v.ShowDetails = v.ShowRestore && st != nil && st.EndedAt != nil
 	v.RunNowEnabled = allowed && !v.Running && !v.Suspended && in.Updating == ""
 	v.ShowCancel = allowed && v.Running && in.Connected
 	if in.Admin {
@@ -172,6 +185,39 @@ func UpdatedToast(u selfupdate.Status, version string, now time.Time) *Toast {
 		return nil
 	}
 	return &Toast{Title: "Kura mis à jour", Text: fmt.Sprintf("Version %s installée (précédente : %s).", l.To, l.From), Level: LevelInfo}
+}
+
+// lowDisks : volumes sous le seuil, « D: 3,2 Go libres ». Le seuil de la configuration
+// en cours prime ; sans configuration lisible, celui noté par la dernière exécution.
+func lowDisks(in Input) []string {
+	if in.Status == nil {
+		return nil
+	}
+	var out []string
+	for _, d := range in.Status.Disks {
+		low := d.Low
+		if in.Config != nil {
+			low = in.Config.Notify.DiskFreeWarning.Low(d.FreeBytes, d.TotalBytes)
+		}
+		if low {
+			out = append(out, report.VolumeLabel(d.Path)+" "+report.Gigabytes(d.FreeBytes)+" libres")
+		}
+	}
+	return out
+}
+
+// shortDuration : « 17 min », « 41 s », « 1 h 05 ».
+func shortDuration(s float64) string {
+	n := int(s + 0.5)
+	m := (n + 30) / 60
+	switch {
+	case n < 60:
+		return fmt.Sprintf("%d s", n)
+	case m < 60:
+		return fmt.Sprintf("%d min", m)
+	default:
+		return fmt.Sprintf("%d h %02d", m/60, m%60)
+	}
 }
 
 func lateAfter(in Input) time.Duration {
