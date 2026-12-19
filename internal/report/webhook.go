@@ -1,6 +1,7 @@
 package report
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -27,9 +28,16 @@ type webhook struct {
 	opt   Options
 }
 
+// Schema : version du format du bilan run_finished. Un bilan sans schema est de la
+// version 1 (agents jusqu'à 0.23) ; la version 2 ajoute des champs sans rien changer
+// aux précédents.
+const Schema = 2
+
 // Payload est le bilan envoyé au webhook (format documenté dans le README).
+// Les champs existants ne sont jamais renommés ni retirés : on en ajoute.
 type Payload struct {
 	Event        string        `json:"event"` // run_finished
+	Schema       int           `json:"schema,omitempty"`
 	Host         string        `json:"host"`
 	Profile      string        `json:"profile"`
 	Bucket       string        `json:"bucket"`
@@ -46,6 +54,24 @@ type Payload struct {
 	SentAt       time.Time     `json:"sent_at"`
 	Prepares     []PreparePart `json:"prepares,omitempty"`
 	Jobs         []JobPart     `json:"jobs"`
+
+	// Schéma 2.
+	DurationS      float64       `json:"duration_s,omitempty"`
+	Phases         *state.Phases `json:"phases,omitempty"`
+	NextRun        *time.Time    `json:"next_run,omitempty"`
+	SuspendedUntil *time.Time    `json:"suspended_until,omitempty"`
+	PreTasks       []PreTaskPart `json:"pre_tasks,omitempty"`
+}
+
+// PreTaskPart résume une pré-tâche (fermeture d'Outlook) dans le bilan.
+type PreTaskPart struct {
+	Process   string `json:"process"`
+	Result    string `json:"result"`
+	Found     int    `json:"found"`
+	Closed    int    `json:"closed"`
+	Graceful  int    `json:"graceful"`
+	Postponed int    `json:"postponed"`
+	Message   string `json:"message,omitempty"`
 }
 
 // PreparePart résume une préparation (archive…) dans le bilan.
@@ -56,6 +82,13 @@ type PreparePart struct {
 	Files   int    `json:"files,omitempty"`
 	Size    int64  `json:"size,omitempty"`
 	Message string `json:"message,omitempty"`
+
+	// Schéma 2.
+	DurationS float64              `json:"duration_s"`
+	PauseS    float64              `json:"pause_s,omitempty"` // docker_volume : temps de gel des conteneurs
+	Paused    []string             `json:"paused,omitempty"`  // conteneurs gelés
+	Volumes   []state.VolumeStatus `json:"volumes,omitempty"`
+	Databases []string             `json:"databases,omitempty"`
 }
 
 // JobPart résume un job dans le bilan.
@@ -68,6 +101,11 @@ type JobPart struct {
 	Locked   int    `json:"locked,omitempty"` // fichiers verrouillés tolérés pas encore sauvegardés
 	ExitCode int    `json:"exit_code"`
 	Message  string `json:"message,omitempty"`
+
+	// Schéma 2.
+	Attempts  int     `json:"attempts"`
+	DurationS float64 `json:"duration_s"`
+	GuardS    float64 `json:"guard_s,omitempty"` // contrôles avant synchronisation (garde-fou)
 }
 
 func (w *webhook) Name() string { return "webhook" }
@@ -75,20 +113,7 @@ func (w *webhook) Name() string { return "webhook" }
 func (w *webhook) Start(context.Context, state.Status, bool) error { return nil }
 
 func (w *webhook) Finish(ctx context.Context, st state.Status, full bool) error {
-	p := Payload{
-		Event: "run_finished", Host: w.opt.Host, Profile: w.opt.Profile, Bucket: w.opt.Bucket,
-		RunID: st.RunID, Result: st.Result, Success: full && Succeeded(st), ExitCode: st.ExitCode,
-		Partial: !full, Message: st.Message, StartedAt: st.StartedAt, EndedAt: st.EndedAt,
-		LastSuccess: st.LastSuccess, AgentVersion: w.opt.Version, Jobs: []JobPart{},
-	}
-	for _, pr := range st.Prepares {
-		p.Prepares = append(p.Prepares, PreparePart{ID: pr.ID, Type: pr.Type, Result: pr.Result,
-			Files: pr.Files, Size: pr.Size, Message: pr.Message})
-	}
-	for _, j := range st.Jobs {
-		p.Jobs = append(p.Jobs, JobPart{ID: j.ID, Result: j.Result, Uploaded: j.Uploaded,
-			Deleted: j.Deleted, Skipped: j.Skipped, Locked: j.Locked, ExitCode: j.ExitCode, Message: j.Message})
-	}
+	p := NewPayload(st, full, w.opt)
 
 	// Bilans restés en attente d'abord, dans l'ordre, pour que le broker les voie tous.
 	var errs []error
@@ -104,6 +129,35 @@ func (w *webhook) Finish(ctx context.Context, st state.Status, full bool) error 
 	return errors.Join(errs...)
 }
 
+// NewPayload construit le bilan run_finished d'une exécution (sent_at est posé à l'envoi).
+func NewPayload(st state.Status, full bool, o Options) Payload {
+	p := Payload{
+		Event: "run_finished", Schema: Schema, Host: o.Host, Profile: o.Profile, Bucket: o.Bucket,
+		RunID: st.RunID, Result: st.Result, Success: full && Succeeded(st), ExitCode: st.ExitCode,
+		Partial: !full, Message: st.Message, StartedAt: st.StartedAt, EndedAt: st.EndedAt,
+		LastSuccess: st.LastSuccess, AgentVersion: o.Version, Jobs: []JobPart{},
+		DurationS: st.DurationS, Phases: st.Phases, NextRun: st.NextRun, SuspendedUntil: st.SuspendedUntil,
+	}
+	if p.AgentVersion == "" {
+		p.AgentVersion = "dev"
+	}
+	for _, t := range st.PreTasks {
+		p.PreTasks = append(p.PreTasks, PreTaskPart{Process: t.Process, Result: t.Result, Found: t.Found,
+			Closed: t.Closed, Graceful: t.Graceful, Postponed: t.Postponed, Message: t.Message})
+	}
+	for _, pr := range st.Prepares {
+		p.Prepares = append(p.Prepares, PreparePart{ID: pr.ID, Type: pr.Type, Result: pr.Result,
+			Files: pr.Files, Size: pr.Size, Message: pr.Message, DurationS: pr.DurationS,
+			PauseS: pr.PauseS, Paused: pr.Paused, Volumes: pr.Volumes, Databases: pr.Databases})
+	}
+	for _, j := range st.Jobs {
+		p.Jobs = append(p.Jobs, JobPart{ID: j.ID, Result: j.Result, Uploaded: j.Uploaded,
+			Deleted: j.Deleted, Skipped: j.Skipped, Locked: j.Locked, ExitCode: j.ExitCode, Message: j.Message,
+			Attempts: j.Attempts, DurationS: j.DurationS, GuardS: j.GuardS})
+	}
+	return p
+}
+
 func (w *webhook) deliver(ctx context.Context, p Payload) error {
 	p.SentAt = w.opt.Now().UTC()
 	body, err := json.Marshal(p)
@@ -111,6 +165,88 @@ func (w *webhook) deliver(ctx context.Context, p Payload) error {
 		return permanentError{err}
 	}
 	return send(ctx, w.opt, w.url, body, w.headers(p.SentAt, body))
+}
+
+// deliverPending renvoie un bilan gardé dans pending tel qu'il a été écrit, quelle que
+// soit sa version : seul sent_at est mis à jour. Un bilan de version 1 reste ainsi de
+// version 1 (aucun champ ajouté ni retiré, même ordre), et un champ inconnu de cette
+// version n'est pas perdu.
+func (w *webhook) deliverPending(ctx context.Context, b pendingBody) error {
+	sent := w.opt.Now().UTC()
+	ts, err := json.Marshal(sent)
+	if err != nil {
+		return permanentError{err}
+	}
+	body := b.with("sent_at", ts)
+	return send(ctx, w.opt, w.url, body, w.headers(sent, body))
+}
+
+// pendingBody : objet JSON d'un bilan en attente, champs dans l'ordre du fichier.
+type pendingBody struct {
+	keys   []string
+	values []json.RawMessage
+}
+
+func parsePending(data []byte) (pendingBody, error) {
+	var b pendingBody
+	dec := json.NewDecoder(bytes.NewReader(data))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return b, errors.New("objet JSON attendu")
+	}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return b, err
+		}
+		k, _ := t.(string)
+		var v json.RawMessage
+		if err := dec.Decode(&v); err != nil {
+			return b, err
+		}
+		b.keys, b.values = append(b.keys, k), append(b.values, v)
+	}
+	if t, err := dec.Token(); err != nil || t != json.Delim('}') {
+		return b, errors.New("objet JSON incomplet")
+	}
+	return b, nil
+}
+
+func (b pendingBody) get(key string) json.RawMessage {
+	for i, k := range b.keys {
+		if k == key {
+			return b.values[i]
+		}
+	}
+	return nil
+}
+
+// with réécrit l'objet, la valeur de key remplacée (ajoutée à la fin si absente).
+func (b pendingBody) with(key string, v json.RawMessage) []byte {
+	var out bytes.Buffer
+	out.WriteByte('{')
+	found := false
+	write := func(k string, val json.RawMessage) {
+		if out.Len() > 1 {
+			out.WriteByte(',')
+		}
+		kj, _ := json.Marshal(k)
+		out.Write(kj)
+		out.WriteByte(':')
+		out.Write(val)
+	}
+	for i, k := range b.keys {
+		if k == key {
+			write(k, v)
+			found = true
+			continue
+		}
+		write(k, b.values[i])
+	}
+	if !found {
+		write(key, v)
+	}
+	out.WriteByte('}')
+	return out.Bytes()
 }
 
 // headers : type, et jeton ou signature HMAC du corps.
@@ -182,13 +318,15 @@ func (w *webhook) flushPending(ctx context.Context) error {
 		if err != nil {
 			continue
 		}
-		var p Payload
-		if err := json.Unmarshal(data, &p); err != nil {
+		b, err := parsePending(data)
+		if err != nil {
 			os.Remove(f) // fichier corrompu : inutile de le garder
 			continue
 		}
-		if err := w.deliver(ctx, p); err != nil {
-			return fmt.Errorf("bilan en attente %s non renvoyé : %w", p.RunID, err)
+		if err := w.deliverPending(ctx, b); err != nil {
+			var id string
+			json.Unmarshal(b.get("run_id"), &id)
+			return fmt.Errorf("bilan en attente %s non renvoyé : %w", id, err)
 		}
 		os.Remove(f)
 	}

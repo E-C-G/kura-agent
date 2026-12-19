@@ -50,10 +50,7 @@ func (h *healthchecks) Finish(ctx context.Context, st state.Status, full bool) e
 	if Succeeded(st) {
 		suffix = ""
 	}
-	body := Summary(st)
-	if len(body) > bodyLimit {
-		body = body[:bodyLimit]
-	}
+	body := Text(st, h.opt, bodyLimit)
 	return send(ctx, h.opt, h.endpoint(suffix), []byte(body),
 		http.Header{"Content-Type": {"text/plain; charset=utf-8"}})
 }

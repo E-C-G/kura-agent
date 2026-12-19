@@ -184,35 +184,11 @@ func Succeeded(st state.Status) bool {
 	return st.EndedAt != nil && st.LastSuccess != nil && st.LastSuccess.Equal(*st.EndedAt)
 }
 
-// Summary résume un bilan en texte court (journal healthchecks, journaux).
+// Summary résume un bilan en texte court (journaux) : résultat, pré-tâches,
+// préparations et jobs, sans les lignes de tête de Text.
 func Summary(st state.Status) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "kura-agent %s : %s (code %d)\n", st.RunID, st.Result, st.ExitCode)
-	if st.Message != "" {
-		fmt.Fprintf(&b, "%s\n", st.Message)
-	}
-	for _, p := range st.PreTasks {
-		fmt.Fprintf(&b, "pré-tâche %s : %s, %d trouvé(s), %d arrêté(s)", p.Process, p.Result, p.Found, p.Closed)
-		if p.Message != "" {
-			fmt.Fprintf(&b, " — %s", p.Message)
-		}
-		b.WriteString("\n")
-	}
-	for _, p := range st.Prepares {
-		fmt.Fprintf(&b, "préparation %s (%s) : %s, %d fichier(s), %d octet(s), %.0f s", p.ID, p.Type, p.Result, p.Files, p.Size, p.DurationS)
-		if p.Message != "" {
-			fmt.Fprintf(&b, " — %s", p.Message)
-		}
-		b.WriteString("\n")
-	}
-	for _, j := range st.Jobs {
-		fmt.Fprintf(&b, "job %s : %s, %d envoi(s), %d suppression(s), %.0f s", j.ID, j.Result, j.Uploaded, j.Deleted, j.DurationS)
-		if j.Message != "" {
-			fmt.Fprintf(&b, " — %s", j.Message)
-		}
-		b.WriteString("\n")
-	}
-	return b.String()
+	first, msg, pre, prep, jobs := summaryParts(st)
+	return first + msg + strings.Join(pre, "") + strings.Join(prep, "") + strings.Join(jobs, "")
 }
 
 // Check vérifie une destination pour `kura-agent validate`, sans fausser la supervision :

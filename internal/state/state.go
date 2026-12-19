@@ -58,6 +58,24 @@ type Status struct {
 	Jobs            []JobStatus      `json:"jobs"`
 	// Current est le job en cours pendant une exécution (info-bulle de l'icône).
 	Current *Progress `json:"current,omitempty"`
+	// DurationS : durée totale de l'exécution, de StartedAt à EndedAt.
+	DurationS float64 `json:"duration_s,omitempty"`
+	// Phases : temps passé dans chaque étape de l'exécution.
+	Phases *Phases `json:"phases,omitempty"`
+	// NextRun : prochain déclenchement planifié (après la suspension s'il y en a une).
+	NextRun *time.Time `json:"next_run,omitempty"`
+	// SuspendedUntil : fin de la suspension de la planification en cours (kura-agent suspend).
+	SuspendedUntil *time.Time `json:"suspended_until,omitempty"`
+}
+
+// Phases : durée de chaque étape d'une exécution, en secondes. Les pré-tâches avancent
+// en même temps que les jobs qui n'en dépendent pas : leur somme peut dépasser la
+// durée totale.
+type Phases struct {
+	PreTasksS  float64 `json:"pre_tasks_s"`  // pré-tâches (fermeture d'Outlook, reports compris)
+	PrepareS   float64 `json:"prepare_s"`    // préparations, additionnées
+	JobsS      float64 `json:"jobs_s"`       // jobs, additionnés
+	PostTasksS float64 `json:"post_tasks_s"` // post-tâches (relance d'Outlook)
 }
 
 // Progress situe le job en cours.
@@ -119,7 +137,10 @@ type JobStatus struct {
 	ExitCode  int     `json:"exit_code"`
 	Attempts  int     `json:"attempts"`
 	DurationS float64 `json:"duration_s"`
-	Message   string  `json:"message,omitempty"`
+	// GuardS : temps des contrôles avant synchronisation (parcours de la source,
+	// simulation et seuils du garde-fou), toutes tentatives comprises.
+	GuardS  float64 `json:"guard_s,omitempty"`
+	Message string  `json:"message,omitempty"`
 }
 
 // WriteAtomic écrit v en JSON dans path sans jamais laisser un fichier à moitié écrit :

@@ -26,6 +26,7 @@ import (
 	"github.com/E-C-G/kura-agent/internal/prepare"
 	"github.com/E-C-G/kura-agent/internal/procs"
 	"github.com/E-C-G/kura-agent/internal/report"
+	"github.com/E-C-G/kura-agent/internal/schedtask"
 	"github.com/E-C-G/kura-agent/internal/state"
 	"github.com/E-C-G/kura-agent/pkg/config"
 )
@@ -105,6 +106,9 @@ type Deps struct {
 	// LockedFile : suivi des fichiers verrouillés tolérés (locked.json) ; vide : pas de
 	// suivi (la tolérance s'applique, sans rappel ni vérification dans le bucket).
 	LockedFile string
+	// SuspendFile : suspension de la planification (suspend.json), pour annoncer la
+	// prochaine exécution ; vide : pas de suspension lue.
+	SuspendFile string
 
 	Now        func() time.Time                                 // défaut : time.Now
 	Sleep      func(ctx context.Context, d time.Duration) error // défaut : attente annulable
@@ -218,10 +222,13 @@ func Run(ctx context.Context, cfg *config.Config, opt Options, d Deps) (state.St
 	// temps que les jobs qui n'en dépendent pas : un report d'une heure ne retarde que
 	// les jobs marqués depends_on_pre_task, lancés en dernier.
 	var preOK map[string]bool
+	var preTasksS float64
 	preDone := make(chan struct{})
 	go func() {
 		defer close(preDone)
+		t0 := d.Now()
 		preOK = r.preTasks(runCtx, jobs)
+		preTasksS = d.Now().Sub(t0).Seconds()
 	}()
 
 	// Préparations (archives…) : celles dont dépend un job choisi, avant lui. Celles qui
@@ -303,6 +310,16 @@ func Run(ctx context.Context, cfg *config.Config, opt Options, d Deps) (state.St
 	r.st.Result = overall
 	r.st.EndedAt = &end
 	r.st.ExitCode = ExitCodeFor(overall)
+	r.st.DurationS = end.Sub(start).Seconds()
+	ph := state.Phases{PreTasksS: preTasksS, PostTasksS: r.postTasksS}
+	for _, p := range r.st.Prepares {
+		ph.PrepareS += p.DurationS
+	}
+	for _, j := range r.st.Jobs {
+		ph.JobsS += j.DurationS
+	}
+	r.st.Phases = &ph
+	r.schedule(end)
 	if !opt.DryRun {
 		// Dernière réussite par job : seuls les jobs réellement synchronisés comptent.
 		allDone := len(jobs) == len(cfg.Jobs)
@@ -382,6 +399,31 @@ type run struct {
 	stagingReady error
 	// recovered : conteneurs dégelés (ou à dégeler) au démarrage ; avertissement.
 	recovered string
+	// postTasksS : temps passé dans les post-tâches, faites en cours ou en fin d'exécution.
+	postTasksS float64
+}
+
+// schedule note la prochaine exécution planifiée et la suspension en cours. Une
+// suspension illisible est journalisée et ignorée : elle ne fait pas échouer l'exécution.
+func (r *run) schedule(end time.Time) {
+	r.st.NextRun, r.st.SuspendedUntil = nil, nil
+	from := end // Next : strictement après
+	if r.d.SuspendFile != "" {
+		sus, err := state.ReadSuspension(r.d.SuspendFile)
+		if err != nil {
+			r.log.Warn("suspension illisible, prochaine exécution annoncée sans elle", "err", err)
+		}
+		if sus.Active(end) {
+			until := sus.Until
+			r.st.SuspendedUntil = &until
+			// Un déclenchement à l'instant même de la fin de suspension a lieu
+			// (Active : strictement avant Until).
+			from = until.Add(-time.Nanosecond)
+		}
+	}
+	if n := schedtask.Next(r.cfg.Schedule, from); !n.IsZero() {
+		r.st.NextRun = &n
+	}
 }
 
 func (r *run) save() {
@@ -929,7 +971,7 @@ func (r *run) job(ctx context.Context, j config.Job, preOK map[string]bool) (js 
 	defer jobLog.Close()
 
 	if r.opt.DryRun {
-		counts, jr, ok := r.preflight(ctx, j, jobLog, log, &js)
+		counts, jr, ok := r.timedPreflight(ctx, j, jobLog, log, &js)
 		if !ok {
 			return js
 		}
@@ -953,7 +995,7 @@ func (r *run) job(ctx context.Context, j config.Job, preOK map[string]bool) (js 
 	var last *awscli.Counts // dernière synchronisation menée à son terme (locked_files)
 	defer func() { r.trackLocked(ctx, j, last, &js, log) }()
 	for attempt := 0; ; attempt++ {
-		_, jr, ok := r.preflight(ctx, j, jobLog, log, &js)
+		_, jr, ok := r.timedPreflight(ctx, j, jobLog, log, &js)
 		if !ok {
 			return js
 		}
@@ -1027,6 +1069,13 @@ func (r *run) job(ctx context.Context, j config.Job, preOK map[string]bool) (js 
 	log.Info("job terminé", "résultat", js.Result, "envois", js.Uploaded, "suppressions", js.Deleted,
 		"ignorés", js.Skipped, "code", js.ExitCode, "tentatives", js.Attempts)
 	return js
+}
+
+// timedPreflight lance preflight et ajoute sa durée à js.GuardS.
+func (r *run) timedPreflight(ctx context.Context, j config.Job, out io.Writer, log *slog.Logger, js *state.JobStatus) (*awscli.Counts, config.Job, bool) {
+	t0 := r.d.Now()
+	defer func() { js.GuardS += r.d.Now().Sub(t0).Seconds() }()
+	return r.preflight(ctx, j, out, log, js)
 }
 
 // preflight vérifie la source puis, pour un job avec delete, applique le garde-fou :
@@ -1245,6 +1294,12 @@ func (r *run) postTask(i int) {
 	if r.opt.DryRun {
 		return
 	}
+	t0 := r.d.Now()
+	defer func() {
+		r.mu.Lock()
+		r.postTasksS += r.d.Now().Sub(t0).Seconds()
+		r.mu.Unlock()
+	}()
 	p := r.cfg.PostTasks[i]
 	sessions := r.closed[strings.ToLower(p.Process)]
 	if len(sessions) == 0 {

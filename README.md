@@ -24,6 +24,7 @@ Console d'administration associée : [E-C-G/kura-ctl](https://github.com/E-C-G/k
 | 8 | Préparations avant les jobs : archive zip (lot 1) ; exports de bases (lot 2), chiffrement gpg et age (lot 3) | **fait** |
 | 9 | Volumes Docker (`docker_volume`, Linux) : gel des conteneurs, archive, reprise après un arrêt brutal (lot 1) ; console (lot 2) | lot 1 **fait** |
 | 10 | Modifier la configuration installée : `config apply`, éditeur de l'icône après l'invite UAC (lot 1) ; aides (exclure un fichier en échec, simulation) (lot 2) | lot 1 **fait** |
+| 11 | Bilan plus complet (EVO-19) : durées, phases, tentatives, gel Docker, pré-tâches, prochaine exécution, schéma 2 du webhook (lot 1) ; machine et espace libre (lot 2) ; icône (lot 3) | lot 1 **fait** |
 
 Commandes disponibles : `run`, `validate`, `status`, `credentials`, `import`, `install`, `config`,
 `uninstall`, `suspend`, `tray`, `self-update`, `restore`, `version`.
@@ -553,8 +554,20 @@ notify:
 | Fin, tous les jobs réussis (OK ou fichiers ignorés) | `<url>?rid=…` |
 | Fin en erreur, garde-fou, job sauté, annulation | `<url>/fail?rid=…` |
 
-- Le même `rid` relie le début et la fin. Le corps de la fin contient le résumé des jobs, visible
-  dans le journal du check (10 ko au plus).
+- Le même `rid` relie le début et la fin. Le corps de la fin, visible dans le journal du check
+  (10 ko au plus), commence par deux lignes de tête puis donne le résumé :
+
+  ```text
+  kura-agent 0.24.0 sur SRV01
+  Durée 17 min 13 s (pré-tâches 12 s, préparations 4 min, jobs 13 min) ; prochaine exécution dim. 25/10 22:30
+  kura-agent 2026-10-24_2230 : ok (code 0)
+  pré-tâche outlook.exe : ok, 2 trouvé(s), 2 arrêté(s), 2 fermé(s) depuis l'icône, 1 report accordé
+  préparation compta-db (db_export) : ok, 0 fichier(s), 52428800 octet(s), 41 s
+  job data : ok, 214 envoi(s), 3 suppression(s), 1 tentative, 10 min 12 s
+  ```
+
+  Trop long, le texte perd d'abord le détail des préparations, puis celui des pré-tâches, puis les
+  messages des jobs ; jamais les lignes de tête ni le résultat d'un job.
 - healthchecks alerte aussi quand **aucun** signal n'arrive à l'heure prévue : serveur éteint,
   tâche désactivée. Régler la période et le délai de grâce du check sur la planification.
 - Une exécution partielle (`--job`) ne touche pas au check : ni début, ni fin.
@@ -577,6 +590,7 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
 ```json
 {
   "event": "run_finished",
+  "schema": 2,
   "host": "SRV01",
   "profile": "acme-srv01",
   "bucket": "acme-srv01",
@@ -588,12 +602,26 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
   "started_at": "2026-10-24T22:30:02+02:00",
   "ended_at": "2026-10-24T22:47:15+02:00",
   "last_success": "2026-10-24T22:47:15+02:00",
-  "agent_version": "0.2.0",
+  "agent_version": "0.24.0",
   "sent_at": "2026-10-24T20:47:16Z",
+  "prepares": [
+    { "id": "compta-db", "type": "db_export", "result": "ok", "size": 52428800, "duration_s": 41.2,
+      "databases": ["compta"] },
+    { "id": "volumes", "type": "docker_volume", "result": "ok", "files": 2, "size": 7340032, "duration_s": 198.6,
+      "pause_s": 12.4, "paused": ["app-db-1"], "volumes": [{ "name": "app_pgdata", "size": 7340032, "entries": 1532 }] }
+  ],
   "jobs": [
-    { "id": "data", "result": "ok", "uploaded": 214, "deleted": 3, "exit_code": 0 },
-    { "id": "outlook", "result": "warning", "uploaded": 2, "deleted": 0, "skipped": 1, "exit_code": 2,
-      "message": "1 fichier(s) ignoré(s), souvent verrouillés ; voir outlook.log" }
+    { "id": "data", "result": "ok", "uploaded": 214, "deleted": 3, "exit_code": 0,
+      "attempts": 1, "duration_s": 612.3, "guard_s": 38.1 },
+    { "id": "outlook", "result": "warning", "uploaded": 2, "deleted": 0, "skipped": 1, "locked": 1, "exit_code": 2,
+      "message": "1 fichier(s) ignoré(s), souvent verrouillés ; voir outlook.log", "attempts": 3, "duration_s": 165.9 }
+  ],
+  "duration_s": 1033.4,
+  "phases": { "pre_tasks_s": 12.1, "prepare_s": 239.8, "jobs_s": 778.2, "post_tasks_s": 3.2 },
+  "next_run": "2026-10-25T22:30:00+02:00",
+  "suspended_until": "2026-10-25T08:00:00+02:00",
+  "pre_tasks": [
+    { "process": "outlook.exe", "result": "ok", "found": 2, "closed": 2, "graceful": 2, "postponed": 1 }
   ]
 }
 ```
@@ -603,7 +631,27 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
 - `locked` (seulement s'il y en a) : fichiers verrouillés tolérés (`locked_files`) pas encore
   sauvegardés.
 - `prepares` (seulement si des préparations ont tourné) : `id`, `type`, `result`, `files`, `size`
-  (octets), `message`.
+  (octets), `message` ; depuis le schéma 2, `duration_s`, `databases` (`db_export`), et pour
+  `docker_volume` `pause_s` (temps de gel des conteneurs), `paused` (conteneurs gelés), `volumes`
+  (`name`, `size`, `entries`).
+- **Schéma 2** (agent 0.24 et suivants) : `schema` vaut 2 ; un bilan sans `schema` est de la
+  version 1. Aucun champ de la version 1 n'est renommé, retiré ni changé de type : un scénario
+  Make ou n8n existant continue de fonctionner. Champs ajoutés :
+  - `duration_s` : durée totale ; `phases` : `pre_tasks_s` (fermeture d'Outlook, reports
+    compris), `prepare_s` et `jobs_s` (sommes des préparations et des jobs), `post_tasks_s`
+    (relance d'Outlook). Les pré-tâches avancent en même temps que les jobs qui n'en dépendent
+    pas : la somme des phases peut dépasser la durée totale. Durées en secondes, celles de
+    `status.json`.
+  - par job : `attempts` (tentatives de synchronisation), `duration_s`, `guard_s` (parcours de
+    la source et simulation du garde-fou, toutes tentatives comprises).
+  - `pre_tasks` (seulement s'il y en a eu) : `process`, `result`, `found`, `closed`,
+    `graceful` (fermetures douces par l'icône), `postponed` (reports accordés), `message`.
+  - `next_run` : prochain déclenchement planifié, à l'heure de la machine ; `suspended_until`
+    pendant une suspension (`kura-agent suspend`), `next_run` étant alors le premier
+    déclenchement après elle.
+- Les bilans gardés dans `pending\` (voir plus bas) repartent tels qu'ils ont été écrits, seul
+  `sent_at` change : un bilan de version 1 resté en attente pendant la mise à jour reste de
+  version 1.
 - Avec `token` seul, l'en-tête `X-Kura-Token` porte le jeton. Avec `hmac: true`, le jeton ne
   voyage plus : `X-Kura-Timestamp` et `X-Kura-Signature: sha256=<hex>`, HMAC-SHA256 de
   `<timestamp>.<corps>` avec le jeton, permettent au broker de vérifier l'origine du bilan et de
@@ -736,14 +784,18 @@ Le format est défini dans `pkg/pack`, importé par la console : un seul code fa
 
 Dans `status.json`, `last_success` n'avance que si **tous** les jobs configurés ont réussi (OK ou
 avertissement) ; un job sauté ou une exécution partielle (`--job`) ne compte pas.
-`job_last_success` donne la dernière réussite de chaque job.
+`job_last_success` donne la dernière réussite de chaque job. `duration_s`, `phases`, `next_run`
+et `suspended_until` (voir « Webhook générique ») y sont aussi, comme dans `history.jsonl`, et
+`guard_s` pour chaque job : la durée du parcours de la source et de la simulation se lit là
+plutôt que dans `run.log`. `kura-agent status` affiche la durée, ses phases et la prochaine
+exécution.
 
 Un job dont la source ne se résout pas sur la machine (`${PROFILE:bob}` d'un compte supprimé, variable
 absente) finit seul en erreur : les autres jobs s'exécutent. `validate` et `install` le signalent.
 
 Coût en temps : chaque tentative d'un job avec `delete: true` parcourt la source puis simule
 (`--dryrun`, qui liste tout le préfixe du bucket) avant de synchroniser. Sur un gros volume, mesurer la
-durée d'une nuit dans `run.log` et ajuster `max_duration`.
+durée d'une nuit (`duration_s`, `guard_s` de `status.json`) et ajuster `max_duration`.
 
 La déconnexion d'un utilisateur du serveur n'interrompt pas la sauvegarde ; Ctrl+C l'annule (code 6).
 Dépasser `max_duration` termine l'exécution en erreur (code 2).
@@ -1347,7 +1399,7 @@ internal/procs/     recherche et arrêt de processus toutes sessions
 internal/execx/     lancement d'aws.exe sans fenêtre, arrêt garanti
 internal/lock/      verrou d'exécution (run.lock)
 internal/state/     status.json, history.jsonl, locked.json
-internal/report/    bilan vers healthchecks ou webhook
+internal/report/    bilan vers healthchecks (texte, text.go) ou webhook (JSON, schéma 2), file d'attente pending
 internal/ipc/       dialogue run ↔ icône : messages JSON, canal nommé par session
 internal/tray/      icône : modèle d'affichage (portable), interface Win32, éditeur de configuration
 internal/confedit/  modification de la configuration : différences, secrets en clair, copies .bak, champs changés

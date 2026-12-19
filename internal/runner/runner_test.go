@@ -140,6 +140,7 @@ type bench struct {
 	paused      string                                // fichier de reprise du gel
 	zip         prepare.Runner                        // outil des préparations ; nil : aucun
 	now         func() time.Time                      // horloge ; nil : time.Now
+	suspend     string                                // suspend.json ; vide : aucun
 }
 
 func newBench(t *testing.T) *bench {
@@ -204,6 +205,7 @@ func (b *bench) run(ctx context.Context, opt Options) state.Status {
 		CheckSocket:   func(string) error { return nil },
 		PausedFile:    b.paused,
 		LockedFile:    filepath.Join(b.dir, "locked.json"),
+		SuspendFile:   b.suspend,
 		Now:           b.now,
 	})
 	if err != nil {
