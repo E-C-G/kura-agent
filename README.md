@@ -24,7 +24,7 @@ Console d'administration associée : [E-C-G/kura-ctl](https://github.com/E-C-G/k
 | 8 | Préparations avant les jobs : archive zip (lot 1) ; exports de bases (lot 2), chiffrement gpg et age (lot 3) | **fait** |
 | 9 | Volumes Docker (`docker_volume`, Linux) : gel des conteneurs, archive, reprise après un arrêt brutal (lot 1) ; console (lot 2) | lot 1 **fait** |
 | 10 | Modifier la configuration installée : `config apply`, éditeur de l'icône après l'invite UAC (lot 1) ; aides (exclure un fichier en échec, simulation) (lot 2) | lot 1 **fait** |
-| 11 | Bilan plus complet (EVO-19) : durées, phases, tentatives, gel Docker, pré-tâches, prochaine exécution, schéma 2 du webhook (lot 1) ; machine, espace libre et seuil, `include_machine` (lot 2) ; icône (lot 3) | lots 1 et 2 **faits** |
+| 11 | Bilan plus complet (EVO-19) : durées, phases, tentatives, gel Docker, pré-tâches, prochaine exécution, schéma 2 du webhook (lot 1) ; machine, espace libre et seuil, `include_machine` (lot 2) ; icône : fenêtre de détails, état orange sous le seuil d'espace libre, durée dans le menu (lot 3) | **fait** |
 
 Commandes disponibles : `run`, `validate`, `status`, `credentials`, `import`, `install`, `config`,
 `uninstall`, `suspend`, `tray`, `self-update`, `restore`, `version`.
@@ -411,17 +411,29 @@ n'a aucun droit particulier : si on la quitte, la sauvegarde planifiée continue
 | nuage + coche verte | OK | Dernière sauvegarde réussie le 24/10 22:47 |
 | nuage + flèche bleue (animée) | En cours | Sauvegarde en cours : Données serveur (1/2) |
 | nuage + point d'exclamation orange | Avertissement | 24/10 22:47 : Outlook alice – 1 fichier(s) ignoré(s) |
+| nuage + point d'exclamation orange | Espace disque faible (`notify.disk_free_warning`), après une erreur ou un retard | Espace disque faible : D: 3,2 Go libres |
 | nuage + croix rouge | Erreur, garde-fou, configuration invalide | Échec le 24/10 22:47 : … |
 | nuage gris + pause | Suspendu | Planification suspendue jusqu'au 27/10 08:00 |
 | nuage + horloge orange | Retard | Aucune sauvegarde réussie depuis plus de 2 jours (`tray.late_after`, 48h par défaut) |
 
-Menu (clic gauche ou droit) : dernière sauvegarde réussie et prochaine exécution ; **Sauvegarder
+Menu (clic gauche ou droit) : dernière sauvegarde réussie, avec sa durée quand c'est la
+dernière exécution (« 24/10 22:47, en 17 min »), et prochaine exécution ; **Sauvegarder
 maintenant** (lance la tâche `\Kura\Sync`, comptes de `tray.allow_run_now`) ; **Annuler la
 sauvegarde** pendant une exécution (mêmes comptes) ; **Suspendre** 1 h ou jusqu'à demain 08:00, puis
 Reprendre (invite UAC : la suspension s'écrit dans `C:\ProgramData\Kura`) ; ouvrir les journaux ;
 afficher la configuration (Bloc-notes, lecture seule) ; **Modifier la configuration…** (invite UAC,
 voir ci-dessous) ; vérifier la configuration ; à propos ; quitter. **Restaurer mes fichiers…** pour
-tous les comptes de `tray.users` (voir ci-dessous).
+tous les comptes de `tray.users` (voir ci-dessous). **Détails de la dernière sauvegarde…** pour
+les mêmes comptes (voir ci-dessous).
+
+**Détails de la dernière sauvegarde.** Fenêtre en lecture seule, tirée de `status.json` (ni réseau,
+ni droits d'administrateur) : résultat, début, fin, durée et ses phases ; tableau des jobs
+(résultat, envoyés, supprimés, ignorés, tentatives, durée) et leurs messages ; préparations et leur
+durée (temps de gel des conteneurs) ; fermeture d'Outlook et reports accordés ; espace libre par
+volume, la ligne d'un volume sous le seuil en orange ; prochaine exécution ou suspension. Le bouton
+*Copier* met ce texte dans le presse-papiers, pour l'envoyer au support. La rubrique machine n'y
+figure pas : elle reste réservée au bilan. Sous Linux et macOS, `kura-agent status` affiche les
+mêmes informations.
 
 **Modifier la configuration.** L'entrée porte le bouclier UAC ; tous les comptes de `tray.users`
 la voient, l'invite UAC décide (un compte standard saisit des identifiants d'administrateur).
@@ -1452,7 +1464,7 @@ internal/diskfree/  espace libre et taille d'un volume, racine ou point de monta
 internal/state/     status.json, history.jsonl, locked.json
 internal/report/    bilan vers healthchecks (texte, text.go) ou webhook (JSON, schéma 2), file d'attente pending
 internal/ipc/       dialogue run ↔ icône : messages JSON, canal nommé par session
-internal/tray/      icône : modèle d'affichage (portable), interface Win32, éditeur de configuration
+internal/tray/      icône : modèle d'affichage (portable), interface Win32, fenêtre de détails (details.go portable), éditeur de configuration
 internal/confedit/  modification de la configuration : différences, secrets en clair, copies .bak, champs changés
 internal/creds/     coffre de secrets (DPAPI sous Windows, systemd-creds sous Linux, trousseau sous macOS)
 internal/platform/  fonctions dépendantes du système : ce qui est écrit pour chacun, « non pris en charge »

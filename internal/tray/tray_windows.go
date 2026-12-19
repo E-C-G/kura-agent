@@ -49,6 +49,7 @@ const (
 	cmdUpdate
 	cmdCheckUpdate
 	cmdRestore
+	cmdDetails
 	cmdQuit
 )
 
@@ -147,6 +148,11 @@ func Main(opt Options) int {
 		}
 		// Fenêtre de restauration : tabulation et touches de dialogue entre ses contrôles.
 		if h := restoreDialogHwnd(); h != 0 {
+			if r, _, _ := procIsDialogMessageW.Call(h, uintptr(unsafe.Pointer(&m2))); r != 0 {
+				continue
+			}
+		}
+		if h := detailsDialogHwnd(); h != 0 {
 			if r, _, _ := procIsDialogMessageW.Call(h, uintptr(unsafe.Pointer(&m2))); r != 0 {
 				continue
 			}
@@ -453,6 +459,9 @@ func (a *app) showMenu() {
 		}
 		procAppendMenuW.Call(menu, mfPopup, sub, uintptr(unsafe.Pointer(utf16("Suspendre"))))
 	}
+	if v.ShowDetails {
+		add(menu, mfString, cmdDetails, "Détails de la dernière sauvegarde…")
+	}
 	if v.ShowRestore {
 		add(menu, mfString, cmdRestore, "Restaurer mes fichiers…")
 	}
@@ -554,6 +563,8 @@ func (a *app) command(cmd int) {
 		go a.checkUpdate()
 	case cmdRestore:
 		a.openRestore()
+	case cmdDetails:
+		a.openDetails()
 	case cmdQuit:
 		a.removeIcon()
 		procDestroyWindow.Call(a.hwnd)
