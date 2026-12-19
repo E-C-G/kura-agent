@@ -35,6 +35,8 @@ type Config struct {
 	Notify     Notify     `yaml:"notify"`
 	Logging    Logging    `yaml:"logging"`
 	Update     Update     `yaml:"update"`
+	// Verify : test de restauration (kura-agent verify) ; nil : section absente.
+	Verify *Verify `yaml:"verify"`
 }
 
 // Update règle la recherche des nouvelles versions de l'agent (kura-agent self-update).
@@ -487,6 +489,10 @@ func (c *Config) CredentialRefs() []CredentialRef {
 	if r := c.Notify.Report; r != nil {
 		add("notify.report.url", r.URL, false)
 		add("notify.report.token", r.Token, false)
+	}
+	if v := c.Verify; v != nil && v.Report != nil {
+		add("verify.report.url", v.Report.URL, false)
+		add("verify.report.token", v.Report.Token, false)
 	}
 	for i, p := range c.Prepare {
 		add(fmt.Sprintf("prepare[%d].password", i), p.Password, false)

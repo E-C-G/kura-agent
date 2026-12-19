@@ -16,6 +16,7 @@ import (
 	"github.com/E-C-G/kura-agent/internal/history"
 	"github.com/E-C-G/kura-agent/internal/paths"
 	"github.com/E-C-G/kura-agent/internal/state"
+	"github.com/E-C-G/kura-agent/internal/verify"
 	"github.com/E-C-G/kura-agent/pkg/config"
 )
 
@@ -35,6 +36,7 @@ type historyEnv struct {
 	statusFile  string
 	suspendFile string
 	runsDir     string
+	verifyFile  string // verifications.jsonl ; vide : non lu
 	stdout      io.Writer
 	stderr      io.Writer
 }
@@ -44,7 +46,8 @@ func cmdHistory(args []string) int {
 	return runHistory(args, historyEnv{
 		now: time.Now(), host: host, configPath: paths.ConfigFile(), historyFile: paths.HistoryFile(),
 		statusFile: paths.StatusFile(), suspendFile: paths.SuspendFile(), runsDir: paths.RunsDir(),
-		stdout: os.Stdout, stderr: os.Stderr,
+		verifyFile: paths.VerificationsFile(),
+		stdout:     os.Stdout, stderr: os.Stderr,
 	})
 }
 
@@ -169,6 +172,9 @@ func runHistory(args []string, env historyEnv) int {
 			av.In(env.now.Location()).Format("02/01/2006"), history.Plural(int(math.Ceil(rep.Period.Days())), "jour", "jours")))
 	}
 	rep.Warnings = append(warnings, rep.Warnings...)
+	if env.verifyFile != "" && *job == "" && *prep == "" {
+		rep.Verifications = verificationsOf(env.verifyFile, rep.Period.From, rep.Period.To, cfg)
+	}
 
 	if *asJSON {
 		enc := json.NewEncoder(env.stdout)
@@ -203,4 +209,26 @@ func listOrNone(list []string) string {
 		return "aucun"
 	}
 	return strings.Join(list, ", ")
+}
+
+// verificationsOf : tests de restauration de la période ; nil sans test ni section verify.
+func verificationsOf(file string, from, to time.Time, cfg *config.Config) *history.Verifications {
+	list, err := verify.ReadHistory(file)
+	if err != nil || (len(list) == 0 && (cfg == nil || !cfg.VerifySettings().Configured)) {
+		return nil
+	}
+	v := &history.Verifications{}
+	for _, r := range list {
+		if r.StartedAt.Before(from) || r.StartedAt.After(to) {
+			continue
+		}
+		v.Count++
+		t := r.StartedAt
+		v.Last, v.LastResult, v.LastLabel = &t, r.Result, verify.Label(r.Result)
+		if r.Result == verify.ResultOK {
+			ok := t
+			v.LastOK = &ok
+		}
+	}
+	return v
 }

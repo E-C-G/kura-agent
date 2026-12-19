@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 
 	"filippo.io/age"
@@ -113,6 +114,19 @@ func (c *Config) Warnings() []string {
 		}
 		if !used {
 			out = append(out, fmt.Sprintf("%s : destinataires déclarés mais utilisés par aucune préparation %s", t.field, t.typ))
+		}
+	}
+	if c.Verify != nil {
+		s := c.VerifySettings()
+		var enc []string
+		for _, id := range c.EncryptedJobs() {
+			if len(s.Jobs) == 0 || slices.Contains(s.Jobs, id) {
+				enc = append(enc, id)
+			}
+		}
+		if len(enc) > 0 {
+			out = append(out, fmt.Sprintf("verify : job(s) chiffré(s) %s : le test n'en relira que la structure (l'agent n'a pas de clé privée), pas le contenu",
+				strings.Join(enc, ", ")))
 		}
 	}
 	return out

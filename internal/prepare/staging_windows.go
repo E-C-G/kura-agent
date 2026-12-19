@@ -20,3 +20,12 @@ func EnsureStaging(dir string) error {
 	}
 	return nil
 }
+
+// EnsurePrivateDir crée ou vérifie un dossier réservé à SYSTEM et aux administrateurs,
+// comme la zone de préparation (dossier des tests de restauration).
+func EnsurePrivateDir(dir string) error {
+	if err := secdir.Secure(dir, stagingSDDL); err != nil {
+		return fmt.Errorf("dossier %s : %w", dir, err)
+	}
+	return nil
+}

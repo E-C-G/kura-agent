@@ -46,6 +46,19 @@ notify:
 # update:
 #   proxy: http://proxy.example.com:3128
 
+# Test de restauration (kura-agent verify) : après une sauvegarde planifiée réussie,
+# quand le dernier test date de plus de every, un échantillon est relu depuis le bucket
+# et contrôlé. Check healthchecks dédié recommandé (période réglée sur every) ; sans
+# verify.report, un simple signal /log sur le check de la sauvegarde, qui n'alerte pas.
+verify:
+  every: 7d                      # de 1d à 90d ; off : commande manuelle seule
+  sample_files: 20               # fichiers tirés au hasard par job (plus le plus récent)
+  max_bytes: 5GB                 # plafond téléchargé par test
+  # jobs: [data]                 # absent : tous les jobs
+  # report:
+  #   type: healthchecks
+  #   url: credential:hc-verify
+
 logging:
   level: info
   retention_days: 90

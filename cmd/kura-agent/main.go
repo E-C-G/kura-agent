@@ -36,6 +36,7 @@ import (
 	"github.com/E-C-G/kura-agent/internal/setup"
 	"github.com/E-C-G/kura-agent/internal/state"
 	"github.com/E-C-G/kura-agent/internal/systemd"
+	"github.com/E-C-G/kura-agent/internal/verify"
 	"github.com/E-C-G/kura-agent/pkg/config"
 )
 
@@ -70,6 +71,8 @@ Usage :
   kura-agent restore  CHEMIN | --all  --list [--at DATE] [--json] [--config FICHIER]
   kura-agent restore  CHEMIN | --all  --to DOSSIER [--at DATE] [--yes] [--json] [--config FICHIER]
   kura-agent restore  CHEMIN | --all  --in-place [--replace] [--at DATE] [--list] [--yes] [--json]
+  kura-agent verify   [--job ID]... [--plan] [--json] [--config FICHIER]
+  kura-agent verify   --last [--json]
   kura-agent version
 
 Commandes :
@@ -104,6 +107,14 @@ Commandes :
                absents ; --replace : aussi ceux qui diffèrent, l'actuel gardé à côté) ;
                --versions : historique d'un fichier ; --list : ce qui serait restauré ;
                console d'administration
+  verify       test de restauration : relit depuis le bucket un échantillon des dernières
+               versions (verify.sample_files par job, résultats de préparation entiers,
+               verify.max_bytes au plus) dans un dossier temporaire, contrôle tailles,
+               empreintes, source, archives, exports et chiffrés (structure seule), puis
+               envoie le bilan ; lancé aussi par run quand il est dû (verify.every).
+               --plan : échantillon sans téléchargement ; --last : dernier résultat ;
+               console d'administration. Codes : 0 ok · 1 partiel · 2 échec · 3 configuration
+               4 refusé · 5 bucket injoignable · 6 annulé
   version      affiche la version
 
 Codes de sortie de run : 0 OK · 1 avertissement · 2 erreur · 3 configuration invalide
@@ -146,6 +157,8 @@ func main() {
 		code = cmdSelfUpdate(os.Args[2:])
 	case "restore":
 		code = cmdRestore(os.Args[2:])
+	case "verify":
+		code = cmdVerify(os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Printf("kura-agent %s (commit %s, compilé le %s)\n", version, commit, date)
 	case "help", "--help", "-h":
@@ -228,6 +241,10 @@ func cmdRun(args []string) int {
 	}
 	defer release()
 	recoverInterruptedUpdate()
+	// Copies d'un test de restauration interrompu (arrêt brutal) : jamais gardées.
+	if err := verify.Clean(paths.VerifyDir()); err != nil {
+		fmt.Fprintln(os.Stderr, "copies d'un test de restauration non effacées :", err)
+	}
 
 	cfg, err := config.Load(*cfgPath, config.LoadOptions{StagingDir: paths.StagingDir()})
 	if err == nil {
@@ -326,10 +343,26 @@ func cmdRun(args []string) int {
 		return runner.ExitConfig
 	}
 	printSummary(os.Stdout, &st)
+	// Test de restauration dû : après le bilan de la sauvegarde, sous le même verrou ; son
+	// résultat ne change jamais le code de sortie de run.
+	if *scheduled {
+		vd := realVerifyDeps()
+		if _, vcode := verifyAfterRun(ctx, *cfgPath, cfg, &st, console0(console), os.Stderr, vd); vcode != 0 {
+			fmt.Fprintf(os.Stderr, "test de restauration : code %d (voir kura-agent verify --last)\n", vcode)
+		}
+	}
 	if !*dryRun {
 		scheduledUpdateCheck(cfg)
 	}
 	return st.ExitCode
+}
+
+// console0 : sortie de la console, ou rien (run --quiet).
+func console0(w io.Writer) io.Writer {
+	if w == nil {
+		return io.Discard
+	}
+	return w
 }
 
 // recordConfigError publie l'erreur dans status.json pour que l'icône l'affiche.
@@ -443,6 +476,13 @@ func runValidate(path string, offline bool, out io.Writer) int {
 	}
 	for _, w := range cfg.Warnings() {
 		printf("ATTENTION %s\n", w)
+	}
+	if cfg.Verify != nil {
+		st, _ := state.Read(paths.StatusFile())
+		last, _ := verify.ReadLast(paths.VerifyFile())
+		for _, w := range verify.ConfigWarnings(cfg, st, last) {
+			printf("ATTENTION %s\n", w)
+		}
 	}
 	for _, c := range checkDockerVolumes(cfg) {
 		check("volumes Docker de "+c.ID, c.Err)
@@ -622,6 +662,7 @@ func cmdStatus(args []string) int {
 		fmt.Println("aucune exécution enregistrée")
 		if !*asJSON {
 			printRestoreStatus(os.Stdout, paths.RestoreFile())
+			printVerifyStatus(os.Stdout, paths.VerifyFile(), installedConfig())
 			printQuarantine(os.Stdout, paths.QuarantineFile())
 			printUpdateStatus(os.Stdout)
 		}
@@ -635,6 +676,7 @@ func cmdStatus(args []string) int {
 	}
 	printSummary(os.Stdout, st)
 	printRestoreStatus(os.Stdout, paths.RestoreFile())
+	printVerifyStatus(os.Stdout, paths.VerifyFile(), installedConfig())
 	printQuarantine(os.Stdout, paths.QuarantineFile())
 	printUpdateStatus(os.Stdout)
 	printDockerPaused(os.Stdout, paths.DockerPausedFile())

@@ -67,6 +67,18 @@ type Report struct {
 	Runs            []RunEntry     `json:"runs"`
 	UnreadableLines int            `json:"unreadable_lines"`
 	Warnings        []string       `json:"warnings,omitempty"`
+	// Verifications : tests de restauration de la période (verifications.jsonl) ; nil :
+	// aucun test configuré ni enregistré.
+	Verifications *Verifications `json:"verifications,omitempty"`
+}
+
+// Verifications : tests de restauration (kura-agent verify) d'une période.
+type Verifications struct {
+	Count      int        `json:"count"`
+	Last       *time.Time `json:"last,omitempty"`
+	LastResult string     `json:"last_result,omitempty"` // ok | partial | failed | cancelled
+	LastLabel  string     `json:"-"`                     // résultat en français
+	LastOK     *time.Time `json:"last_ok,omitempty"`
 }
 
 // Period : période couverte.

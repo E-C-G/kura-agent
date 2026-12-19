@@ -384,36 +384,10 @@ func (c *Config) Validate(opt ValidateOptions) error {
 		add("notify.disk_free_warning.percent", "pourcentage entre 0 et 99 attendu (0 : pas de seuil en pourcentage), reçu %v", *w.Percent)
 	}
 	if r := c.Notify.Report; r != nil {
-		switch r.Type {
-		case ReportHealthchecks, ReportWebhook:
-		case "":
-			add("notify.report.type", "obligatoire : healthchecks ou webhook")
-		default:
-			add("notify.report.type", "valeur %q inconnue (healthchecks, webhook)", r.Type)
-		}
-		switch {
-		case r.URL == "":
-			add("notify.report.url", "obligatoire")
-		case strings.HasPrefix(r.URL, CredentialPrefix):
-			if name := strings.TrimPrefix(r.URL, CredentialPrefix); !idPattern.MatchString(name) {
-				add("notify.report.url", "nom de secret %q invalide (minuscules, chiffres et '-')", name)
-			}
-		default:
-			if u, err := url.Parse(r.URL); err != nil || u.Scheme != "https" || u.Host == "" {
-				add("notify.report.url", "URL HTTPS ou credential:<nom> attendue, reçu %q", r.URL)
-			}
-		}
-		if r.Token != "" {
-			if r.Type == ReportHealthchecks {
-				add("notify.report.token", "inutile avec healthchecks : l'URL de ping identifie le check")
-			} else if name, ok := strings.CutPrefix(r.Token, CredentialPrefix); !ok || !idPattern.MatchString(name) {
-				add("notify.report.token", "référence attendue sous la forme credential:<nom> ; ne mettez jamais le jeton en clair ici")
-			}
-		}
-		if r.HMAC && (r.Type != ReportWebhook || r.Token == "") {
-			add("notify.report.hmac", "la signature HMAC demande type: webhook et un token")
-		}
+		validateReport("notify.report", r, add)
 	}
+
+	c.validateVerify(add)
 
 	// logging
 	if !validLevels[c.Logging.Level] {
@@ -430,6 +404,39 @@ func (c *Config) Validate(opt ValidateOptions) error {
 		return errs
 	}
 	return nil
+}
+
+// validateReport vérifie une destination de bilan (notify.report, verify.report).
+func validateReport(f string, r *Report, add func(field, format string, a ...any)) {
+	switch r.Type {
+	case ReportHealthchecks, ReportWebhook:
+	case "":
+		add(f+".type", "obligatoire : healthchecks ou webhook")
+	default:
+		add(f+".type", "valeur %q inconnue (healthchecks, webhook)", r.Type)
+	}
+	switch {
+	case r.URL == "":
+		add(f+".url", "obligatoire")
+	case strings.HasPrefix(r.URL, CredentialPrefix):
+		if name := strings.TrimPrefix(r.URL, CredentialPrefix); !idPattern.MatchString(name) {
+			add(f+".url", "nom de secret %q invalide (minuscules, chiffres et '-')", name)
+		}
+	default:
+		if u, err := url.Parse(r.URL); err != nil || u.Scheme != "https" || u.Host == "" {
+			add(f+".url", "URL HTTPS ou credential:<nom> attendue, reçu %q", r.URL)
+		}
+	}
+	if r.Token != "" {
+		if r.Type == ReportHealthchecks {
+			add(f+".token", "inutile avec healthchecks : l'URL de ping identifie le check")
+		} else if name, ok := strings.CutPrefix(r.Token, CredentialPrefix); !ok || !idPattern.MatchString(name) {
+			add(f+".token", "référence attendue sous la forme credential:<nom> ; ne mettez jamais le jeton en clair ici")
+		}
+	}
+	if r.HMAC && (r.Type != ReportWebhook || r.Token == "") {
+		add(f+".hmac", "la signature HMAC demande type: webhook et un token")
+	}
 }
 
 var (

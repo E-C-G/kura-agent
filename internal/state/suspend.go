@@ -146,3 +146,26 @@ func writeLines(path, pattern string, lines [][]byte) error {
 	}
 	return rename(tmp.Name(), path)
 }
+
+// AppendCapped ajoute v en JSON à la fin du fichier JSON Lines path et ne garde que
+// les maxLines dernières lignes (verifications.jsonl).
+func AppendCapped(path string, v any, maxLines int) error {
+	line, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	lines := append(readLines(path), line)
+	if maxLines > 0 && len(lines) > maxLines {
+		lines = lines[len(lines)-maxLines:]
+	}
+	return writeLines(path, ".jsonl-*.tmp", lines)
+}
+
+// ReadLines relit un fichier JSON Lines (lignes non vides) ; absent : os.ErrNotExist.
+func ReadLines(path string) ([][]byte, error) {
+	data, err := readFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return splitLines(data), nil
+}
