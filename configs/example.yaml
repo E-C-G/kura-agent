@@ -105,3 +105,4 @@ notify:
 logging:
   level: info
   retention_days: 90
+  history_days: 365              # lignes de history.jsonl (kura-agent history), au moins retention_days

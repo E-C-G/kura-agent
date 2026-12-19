@@ -532,6 +532,28 @@ func TestJobFilterSkipsUnneededPreTask(t *testing.T) {
 	if len(b.procs.killed) != 0 {
 		t.Error("Outlook ne doit pas être fermé si aucun job qui en dépend n'est lancé")
 	}
+	// L'historique note l'exécution partielle : kura-agent history la liste sans la compter.
+	runs, _, err := state.ReadHistory(filepath.Join(b.dir, "history.jsonl"))
+	if err != nil || len(runs) != 1 || !runs[0].Partial {
+		t.Errorf("exécution partielle non notée dans l'historique : %+v, %v", runs, err)
+	}
+}
+
+// Les lignes de plus de logging.history_days jours sont retirées en fin d'exécution.
+func TestHistoryDaysPurge(t *testing.T) {
+	b := newBench(t)
+	b.cfg.Logging.HistoryDays = 100
+	hist := filepath.Join(b.dir, "history.jsonl")
+	old := `{"run_id":"vieille","started_at":"` + time.Now().AddDate(0, 0, -101).Format(time.RFC3339) + `"}` + "\n" +
+		`{"run_id":"récente","started_at":"` + time.Now().AddDate(0, 0, -99).Format(time.RFC3339) + `"}` + "\n"
+	if err := os.WriteFile(hist, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b.run(context.Background(), Options{})
+	runs, _, err := state.ReadHistory(hist)
+	if err != nil || len(runs) != 2 || runs[0].RunID != "récente" || runs[1].Partial {
+		t.Errorf("purge de l'historique : %+v, %v", runs, err)
+	}
 }
 
 func TestUnknownJobIsRejected(t *testing.T) {

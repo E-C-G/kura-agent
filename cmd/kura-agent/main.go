@@ -52,6 +52,7 @@ Usage :
   kura-agent run      [--config FICHIER] [--job ID]... [--dry-run] [--force-deletes --job ID] [--quiet] [--scheduled [--catch-up]]
   kura-agent validate [--config FICHIER] [--offline]
   kura-agent status   [--json]
+  kura-agent history  [--days N | --since AAAA-MM-JJ] [--job ID | --prepare ID] [--failures] [--runs N|all] [--json]
   kura-agent credentials set NOM [--from-env VARIABLE]
   kura-agent credentials set-aws NOM
   kura-agent credentials delete NOM
@@ -75,6 +76,10 @@ Commandes :
   run          exécute la sauvegarde (normalement lancée par la tâche planifiée \Kura\Sync)
   validate     vérifie la configuration, la présence d'aws.exe et l'accès au bucket
   status       affiche l'état de la dernière exécution
+  history      bilan des dernières semaines (30 jours par défaut) : exécutions prévues et
+               manquées, taux de réussite, plus long trou sans sauvegarde réussie, durées,
+               détail par job et par préparation, dernières exécutions ; lecture seule,
+               sans droits. Codes : 0 affiché, 3 historique absent ou illisible, 4 options refusées
   credentials  gère les secrets référencés par credential:NOM dans la configuration
                (set-aws : paire de clés d'accès Wasabi) ; console d'administration
   import       range dans le coffre la clé d'un paquet .kura préparé par la console kura-ctl
@@ -121,6 +126,8 @@ func main() {
 		code = cmdValidate(os.Args[2:])
 	case "status":
 		code = cmdStatus(os.Args[2:])
+	case "history":
+		code = cmdHistory(os.Args[2:])
 	case "credentials":
 		code = cmdCredentials(os.Args[2:])
 	case "install":

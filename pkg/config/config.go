@@ -498,7 +498,13 @@ func (c *Config) CredentialRefs() []CredentialRef {
 type Logging struct {
 	Level         string `yaml:"level"`
 	RetentionDays int    `yaml:"retention_days"`
+	// HistoryDays : durée de conservation des lignes de history.jsonl (365 jours par
+	// défaut, au moins RetentionDays : un journal détaillé a toujours sa ligne).
+	HistoryDays int `yaml:"history_days"`
 }
+
+// DefaultHistoryDays : conservation de history.jsonl quand logging.history_days est absent.
+const DefaultHistoryDays = 365
 
 // Duration accepte "90s", "6h", "1h30m" dans le YAML, et un nombre entier de jours ("7d").
 type Duration struct{ time.Duration }
@@ -693,6 +699,9 @@ func (c *Config) ApplyDefaults() {
 	}
 	if c.Logging.RetentionDays == 0 {
 		c.Logging.RetentionDays = 90
+	}
+	if c.Logging.HistoryDays == 0 {
+		c.Logging.HistoryDays = max(DefaultHistoryDays, c.Logging.RetentionDays)
 	}
 }
 

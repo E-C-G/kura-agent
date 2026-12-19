@@ -18,7 +18,7 @@ func TestFilesReadableByAll(t *testing.T) {
 		t.Fatal(err)
 	}
 	hist := filepath.Join(dir, "history.jsonl")
-	if err := AppendHistory(hist, Status{RunID: "x", StartedAt: time.Now()}); err != nil {
+	if _, err := AppendHistory(hist, Status{RunID: "x", StartedAt: time.Now()}, 365, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	for _, p := range []string{st, hist} {

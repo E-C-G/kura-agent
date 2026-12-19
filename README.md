@@ -25,8 +25,9 @@ Console d'administration associée : [E-C-G/kura-ctl](https://github.com/E-C-G/k
 | 9 | Volumes Docker (`docker_volume`, Linux) : gel des conteneurs, archive, reprise après un arrêt brutal (lot 1) ; console (lot 2) | lot 1 **fait** |
 | 10 | Modifier la configuration installée : `config apply`, éditeur de l'icône après l'invite UAC (lot 1) ; aides (exclure un fichier en échec, simulation) (lot 2) | lot 1 **fait** |
 | 11 | Bilan plus complet (EVO-19) : durées, phases, tentatives, gel Docker, pré-tâches, prochaine exécution, schéma 2 du webhook (lot 1) ; machine, espace libre et seuil, `include_machine` (lot 2) ; icône : fenêtre de détails, état orange sous le seuil d'espace libre, durée dans le menu (lot 3) | **fait** |
+| 12 | Historique (EVO-20) : `kura-agent history` (résumé de la période, jobs, préparations, exécutions, `--json`), `logging.history_days` (lot 1) ; onglet « 30 derniers jours » de l'icône (lot 2) | lot 1 **fait** |
 
-Commandes disponibles : `run`, `validate`, `status`, `credentials`, `import`, `install`, `config`,
+Commandes disponibles : `run`, `validate`, `status`, `history`, `credentials`, `import`, `install`, `config`,
 `uninstall`, `suspend`, `tray`, `self-update`, `restore`, `version`.
 
 ## Systèmes pris en charge
@@ -760,6 +761,112 @@ fichiers ; il n'est pas mis en attente s'il ne passe pas.
 `result` : `ok`, `partial` (des fichiers en échec) ou `interrupted` ; `at` est absent pour
 l'état de la dernière sauvegarde.
 
+### Historique des exécutions : `kura-agent history`
+
+`kura-agent status` ne montre que la dernière exécution ; `kura-agent history` résume les
+dernières semaines, sur le poste même, à partir de `history.jsonl`. La commande lit les mêmes
+fichiers que `status`, sans droits d'administrateur, et n'écrit rien.
+
+```bat
+kura-agent history                      :: résumé des 30 derniers jours, puis les 10 dernières exécutions
+kura-agent history --days 90            :: autre période (1 jour à logging.history_days)
+kura-agent history --since 2026-11-01   :: depuis une date (heure locale)
+kura-agent history --job data           :: un seul job (ou une préparation : --prepare compta-db)
+kura-agent history --failures           :: seulement les exécutions en erreur, garde-fou, avertissement ou annulées
+kura-agent history --runs 50            :: nombre d'exécutions listées (0 : aucune, all : toutes)
+kura-agent history --json               :: même contenu, en JSON
+```
+
+```text
+SRV01 – 30 derniers jours (19/11 au 19/12), planification quotidienne 22:30
+
+Exécutions      29 sur 30 prévues (1 manquée : 07/12, poste éteint ?)
+Résultats       26 OK · 2 avertissements · 1 erreur · 0 garde-fou
+Réussite        93 % (OK et avertissements, sur les exécutions prévues)
+Plus long trou  2 j 0 h 53 sans sauvegarde réussie (du 06/12 22:47 au 08/12 23:40)
+Durée           médiane 17 min · la plus longue 1 h 10 (08/12) · dernière 17 min
+
+  Job      OK  Avert.  Erreur  Durée méd.  Tentatives  Envoyés/j
+  data     29       0       0      12 min         1,0        214
+  outlook  26       2       1       4 min         1,1          2
+
+Préparation  OK  Erreur  Taille (début → fin)  Écart
+compta-db    29  0       48,1 Mo → 52,4 Mo     +9 %
+
+Dernières exécutions
+19/12 22:30  OK      17 min  C:\ProgramData\Kura\logs\runs\2026-12-19_2230\run.log
+18/12 22:30  OK      17 min  C:\ProgramData\Kura\logs\runs\2026-12-18_2230\run.log
+17/12 22:30  AVERT.  16 min  outlook : 1 fichier ignoré · C:\ProgramData\Kura\logs\runs\2026-12-17_2230\run.log
+…
+```
+
+- **Prévues** : déclenchements de la planification actuelle (`schedule`) sur la période, moins
+  ceux tombés pendant une suspension (`kura-agent suspend`, notée dans `suspensions.jsonl` ; pour
+  les suspensions d'avant cette version, `suspended_until` des exécutions). Un déclenchement sans
+  exécution dans l'historique est **manqué** ; celui de moins de 15 min, ou dont l'exécution est
+  en cours, n'est pas encore compté. Une exécution partie jusqu'à 5 min avant l'heure compte pour
+  elle. Sans configuration lisible, la commande le signale et compte les exécutions faites.
+- **Résultats et réussite** : pour chaque déclenchement, la dernière exécution complète lancée
+  avant le suivant, si bien qu'un rattrapage (`run_if_missed`) ou une relance à la main compte
+  pour l'exécution qu'il remplace. Réussite = OK et avertissements, divisés par les exécutions
+  prévues (même règle que `last_success`). Les simulations (`--dry-run`) ne sont jamais
+  comptées ; les exécutions partielles (`--job`) sont listées avec la mention « partielle »
+  mais n'entrent pas dans le taux du poste.
+- **Plus long trou** : plus grand écart entre deux `last_success` successifs, ou entre le
+  dernier et maintenant (« en cours ») ; la dernière réussite d'avant la période sert de départ.
+  Avec `--job`, `job_last_success` du job ; avec `--prepare`, les exécutions où la préparation a
+  réussi.
+- **Durées** : médiane plutôt que moyenne, pour qu'un premier envoi de plusieurs heures ne
+  fausse pas le chiffre.
+- **Jobs** : exécutions complètes et partielles ; « Avert. » compte aussi les jobs sautés
+  (Outlook resté ouvert), « Erreur » les garde-fous et annulations ; « Tentatives » est la
+  moyenne, « Envoyés/j » le nombre de fichiers envoyés divisé par la durée de la période.
+- **Préparations** : première et dernière taille réussies de la période et l'écart, sans
+  seuil ni jugement.
+- **Période** : `--days` (30 par défaut) et `--since` s'excluent. Si l'historique commence après
+  le début demandé (poste récent), la période est raccourcie et la commande l'écrit
+  (« historique disponible depuis le 29/11/2026 ») au lieu de calculer un taux sur des jours
+  sans données. `--job` et `--prepare` s'excluent ; un nom absent de l'historique est refusé
+  avec la liste des noms connus.
+- **Liste** : chemin du `run.log` tant que le dossier de l'exécution existe, « journal purgé »
+  au-delà de `retention_days`. Heures locales du poste.
+- **Lignes illisibles** (ancien format, coupure) : sautées et comptées en bas de la sortie,
+  jamais une erreur. Un champ absent des anciennes versions (durées, tentatives) donne « – ».
+
+Codes de sortie : 0 affiché ; 3 historique absent ou illisible ; 4 options refusées.
+
+`--json` donne les mêmes valeurs en nombres bruts (secondes, octets, dates ISO 8601,
+`success_rate` entre 0 et 1) : `schema` (1), `host`, `period` (`from`, `to`, `requested_from`,
+`available_since` si raccourcie, `schedule`, `job`, `prepare`), `summary` (`planned` — `null` sans
+planification connue —, `executed`, `missed`, `suspended`, `ok`, `warning`, `error`, `guard`,
+`cancelled`, `success_rate`, `longest_gap` : `seconds`, `from`, `to`, `ongoing` ; `duration` :
+`median_s`, `max_s`, `max_at`, `last_s`), `jobs` (`id`, `name`, `runs`, `ok`, `warning`, `skipped`,
+`error`, `guard`, `cancelled`, `median_s`, `avg_attempts`, `uploaded`, `deleted`,
+`uploaded_per_day`), `prepares` (`id`, `type`, `runs`, `ok`, `error`, `first_size`, `first_at`,
+`last_size`, `last_at`, `change_pct`), `runs` (`run_id`, `started_at`, `ended_at`, `result` — celui
+du job ou de la préparation avec `--job`/`--prepare` —, `exit_code`, `duration_s`, `partial`,
+`message`, `log_dir` ou `log_purged: true`), `unreadable_lines`, `warnings`. Une valeur inconnue
+est `null`. Un champ n'est jamais retiré d'une version à l'autre.
+
+**Conservation.** L'historique et les journaux détaillés restent séparés, mais leurs durées sont
+accordées :
+
+```yaml
+logging:
+  retention_days: 90     # journaux détaillés (logs\runs\<date>)
+  history_days: 365      # lignes de history.jsonl (365 par défaut, au moins retention_days)
+```
+
+Une ligne est retirée quand son exécution a plus de `history_days` jours, en fin d'exécution,
+avec la purge des journaux ; `validate` refuse `history_days` inférieur à `retention_days` (un
+journal détaillé a toujours sa ligne). Garde-fou de taille : au-delà de 20 000 lignes, les plus
+anciennes sont retirées quand même, avec un avertissement dans `run.log` (une sauvegarde par
+heure pendant 365 jours donne environ 8 760 lignes). À la mise à jour, un `history.jsonl`
+existant est gardé tel quel (jusqu'ici limité aux 500 dernières exécutions) ; la nouvelle règle
+s'applique à la prochaine exécution. Les exécutions notent désormais `partial: true` quand elles
+sont lancées avec `--job` ; pour les lignes plus anciennes, `history` le déduit des jobs
+configurés.
+
 ### Secrets : `kura-agent credentials`
 
 `profile.aws_credentials`, `notify.report.url` et `notify.report.token` acceptent une référence
@@ -839,8 +946,9 @@ Le format est défini dans `pkg/pack`, importé par la console : un seul code fa
 4. Lance `aws s3 sync` ; en cas d'erreur passagère (codes 1, 254, 255), 2 nouvelles tentatives à 5 min
    d'intervalle, chacune précédée du contrôle du point 3. Un job avec `locked_files` dont seuls
    des fichiers verrouillés tolérés ont manqué n'est pas retenté (voir « Fichiers verrouillés »).
-5. Écrit `status.json`, ajoute une ligne à `history.jsonl` (500 dernières), purge les journaux de plus
-   de `retention_days`.
+5. Écrit `status.json`, ajoute une ligne à `history.jsonl`, purge les journaux de plus
+   de `retention_days` et les lignes d'historique de plus de `history_days` (voir « Historique des
+   exécutions »).
 
 Dans `status.json`, `last_success` n'avance que si **tous** les jobs configurés ont réussi (OK ou
 avertissement) ; un job sauté ou une exécution partielle (`--job`) ne compte pas.
@@ -1425,8 +1533,9 @@ sur le chemin signalé ; seuls les fichiers réellement manqués donnent un aver
 C:\ProgramData\Kura\
 ├── config.yaml
 ├── status.json              état courant, réécrit atomiquement
-├── history.jsonl            une ligne par exécution
+├── history.jsonl            une ligne par exécution (logging.history_days, 365 jours par défaut)
 ├── suspend.json             suspension en cours (kura-agent suspend)
+├── suspensions.jsonl        suspensions et reprises (1 000 dernières), lues par kura-agent history
 ├── restore.json             dernière restauration (kura-agent status)
 ├── locked.json              fichiers verrouillés tolérés (locked_files), suivis jusqu'à leur envoi
 ├── docker-paused.json       conteneurs gelés par la préparation en cours (Linux, docker_volume)
@@ -1461,7 +1570,8 @@ internal/execx/     lancement d'aws.exe sans fenêtre, arrêt garanti
 internal/lock/      verrou d'exécution (run.lock)
 internal/machine/   système de la machine pour le bilan (registre, os-release, sw_vers), un fichier par système
 internal/diskfree/  espace libre et taille d'un volume, racine ou point de montage
-internal/state/     status.json, history.jsonl, locked.json
+internal/state/     status.json, history.jsonl, locked.json, suspend.json et suspensions.jsonl
+internal/history/   bilan d'une période tiré de history.jsonl : prévues et manquées, taux, trous, durées, jobs, préparations
 internal/report/    bilan vers healthchecks (texte, text.go) ou webhook (JSON, schéma 2), file d'attente pending
 internal/ipc/       dialogue run ↔ icône : messages JSON, canal nommé par session
 internal/tray/      icône : modèle d'affichage (portable), interface Win32, fenêtre de détails (details.go portable), éditeur de configuration
