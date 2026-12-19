@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -24,10 +25,19 @@ func toolsOK(t *testing.T) {
 	t.Cleanup(func() { checkToolFile = old })
 }
 
+// toolPaths : chemins absolus de pg_dump, pg_restore et 7z selon le système des tests.
+func toolPaths() (pgDump, pgRestore, sevenZip string) {
+	if runtime.GOOS == "windows" {
+		return `C:\Program Files\PostgreSQL\16\bin\pg_dump.exe`, `C:\Program Files\PostgreSQL\16\bin\pg_restore.exe`, `C:\Program Files\7-Zip\7z.exe`
+	}
+	return "/usr/lib/postgresql/16/bin/pg_dump", "/usr/lib/postgresql/16/bin/pg_restore", "/usr/bin/7z"
+}
+
 func TestVerifyPGDump(t *testing.T) {
 	toolsOK(t)
 	work := t.TempDir()
-	cfg := &config.Config{Tools: config.Tools{PgDump: "/usr/lib/postgresql/16/bin/pg_dump"}}
+	pgDump, pgRestore, _ := toolPaths()
+	cfg := &config.Config{Tools: config.Tools{PgDump: pgDump}}
 	var got []execx.Spec
 	code := 0
 	r := runnerFunc(func(_ context.Context, s execx.Spec) (int, error) { got = append(got, s); return code, nil })
@@ -35,7 +45,7 @@ func TestVerifyPGDump(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := got[0]
-	if s.Name != "/usr/lib/postgresql/16/bin/pg_restore" || !slices.Equal(s.Args, []string{"--list", "/x/gestion.dump"}) || s.Dir != work {
+	if s.Name != pgRestore || !slices.Equal(s.Args, []string{"--list", "/x/gestion.dump"}) || s.Dir != work {
 		t.Fatalf("%+v", s)
 	}
 	if slices.ContainsFunc(s.Env, func(e string) bool { return strings.HasPrefix(e, "PGPASSWORD") }) {
@@ -52,9 +62,10 @@ func TestVerifyPGDump(t *testing.T) {
 
 func TestVerify7Zip(t *testing.T) {
 	toolsOK(t)
+	_, _, sevenZip := toolPaths()
 	var args []string
 	r := runnerFunc(func(_ context.Context, s execx.Spec) (int, error) { args = s.Args; return 0, nil })
-	tested, err := Verify7Zip(context.Background(), r, &config.Config{Tools: config.Tools{Zip: `/usr/bin/7z`}}, "/x/a.zip", t.TempDir(), io.Discard)
+	tested, err := Verify7Zip(context.Background(), r, &config.Config{Tools: config.Tools{Zip: sevenZip}}, "/x/a.zip", t.TempDir(), io.Discard)
 	if err != nil || !tested || !slices.Equal(args, []string{"t", "-bd", "--", "/x/a.zip"}) {
 		t.Fatalf("%v %v %v", tested, err, args)
 	}
