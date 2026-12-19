@@ -260,3 +260,41 @@ func TestEnsureLinuxPackage(t *testing.T) {
 		t.Fatalf("%v %v", err, downloads)
 	}
 }
+
+// Suite de liens dont chacun, lu seul, reste dans le dossier : le dernier fichier
+// sortirait du dossier si l'écriture suivait les liens sans os.Root.
+func TestExtractZipLinkChain(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("archive Linux (liens symboliques)")
+	}
+	dir := t.TempDir()
+	z := filepath.Join(dir, "chain.zip")
+	f, err := os.Create(z)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	add := func(name string, mode os.FileMode, content string) {
+		h := &zip.FileHeader{Name: name}
+		h.SetMode(mode)
+		w, err := zw.CreateHeader(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Write([]byte(content))
+	}
+	add("d/", os.ModeDir|0o755, "")
+	add("d/l", os.ModeSymlink|0o777, "..")
+	add("d/l/m", os.ModeSymlink|0o777, "..")
+	add("d/l/m/evil", 0o644, "x")
+	zw.Close()
+	f.Close()
+
+	dest := filepath.Join(dir, "out")
+	if err := extractZip(z, dest); err == nil {
+		t.Error("archive acceptée")
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "evil")); err == nil {
+		t.Error("fichier écrit hors du dossier")
+	}
+}

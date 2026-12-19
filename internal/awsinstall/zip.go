@@ -16,7 +16,9 @@ import (
 const maxUnzipped = 1 << 30
 
 // extractZip décompresse src dans dest, droits Unix conservés (scripts et
-// exécutables). Un chemin qui sortirait de dest est refusé.
+// exécutables). Un chemin ou un lien qui sortirait de dest est refusé ; l'écriture passe
+// par os.Root, qui refuse aussi de sortir de dest par une suite de liens de l'archive
+// (lien vers un dossier, puis lien « .. » écrit à travers lui).
 func extractZip(src, dest string) error {
 	r, err := zip.OpenReader(src)
 	if err != nil {
@@ -27,6 +29,14 @@ func extractZip(src, dest string) error {
 	if err != nil {
 		return err
 	}
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return err
+	}
+	fsys, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer fsys.Close()
 	inside := func(p string) bool { return p == root || strings.HasPrefix(p, root+string(filepath.Separator)) }
 	var total int64
 	for _, f := range r.File {
@@ -35,10 +45,14 @@ func extractZip(src, dest string) error {
 		if filepath.IsAbs(name) || !inside(target) {
 			return fmt.Errorf("chemin refusé dans l'archive : %q", f.Name)
 		}
+		rel, err := filepath.Rel(root, target)
+		if err != nil {
+			return err
+		}
 		mode := f.Mode()
 		switch {
 		case mode.IsDir():
-			if err := os.MkdirAll(target, 0o755); err != nil {
+			if err := fsys.MkdirAll(rel, 0o755); err != nil {
 				return err
 			}
 			continue
@@ -56,24 +70,24 @@ func extractZip(src, dest string) error {
 			if filepath.IsAbs(l) || !inside(filepath.Join(filepath.Dir(target), l)) {
 				return fmt.Errorf("lien refusé dans l'archive : %q → %q", f.Name, l)
 			}
-			if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			if err := fsys.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
 				return err
 			}
-			if err := os.Symlink(l, target); err != nil {
+			if err := fsys.Symlink(l, rel); err != nil {
 				return err
 			}
 			continue
 		case !mode.IsRegular():
 			return fmt.Errorf("type de fichier refusé dans l'archive : %q", f.Name)
 		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		if err := fsys.MkdirAll(filepath.Dir(rel), 0o755); err != nil {
 			return err
 		}
 		rc, err := f.Open()
 		if err != nil {
 			return err
 		}
-		out, err := os.OpenFile(target, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode.Perm()&0o755|0o600)
+		out, err := fsys.OpenFile(rel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode.Perm()&0o755|0o600)
 		if err != nil {
 			rc.Close()
 			return err
