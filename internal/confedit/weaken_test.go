@@ -107,3 +107,38 @@ func TestReportChanged(t *testing.T) {
 		t.Fatal("bilan ajouté pris pour un changement")
 	}
 }
+
+// Ce qui étend ce que l'agent lance compte comme un affaiblissement : préparation
+// ajoutée, gel docker, tâches avant/après, outil changé.
+func TestWeakeningsWhatTheAgentRuns(t *testing.T) {
+	cur := weakCfg()
+	cur.Prepare = append(cur.Prepare, config.Prepare{ID: "vols", Type: config.PrepareDocker, Volumes: []string{"pg"}})
+	cur.PreTasks = []config.PreTask{{Type: "close_process", Process: "outlook.exe"}}
+	cur.PostTasks = []config.PostTask{{Type: "start_process", Process: "outlook.exe"}}
+	cur.Tools.PgDump = "/usr/lib/postgresql/16/bin/pg_dump"
+	got := strings.Join(Weakenings(weakCfg(), cur), "\n")
+	for _, want := range []string{
+		"préparation vols (docker_volume) ajoutée",
+		"préparation vols : gel des conteneurs (le service rejoint le groupe docker)",
+		"tâches avant la sauvegarde (pre_tasks) changées",
+		"tâches après la sauvegarde (post_tasks) changées",
+		"outil pg_dump changé",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("absent : %s\nobtenu :\n%s", want, got)
+		}
+	}
+	// Une préparation docker sans gel ne fait pas entrer le service dans le groupe.
+	off := false
+	cur = weakCfg()
+	cur.Prepare = append(cur.Prepare, config.Prepare{ID: "vols", Type: config.PrepareDocker, Pause: &off})
+	if got := strings.Join(Weakenings(weakCfg(), cur), "\n"); strings.Contains(got, "groupe docker") || !strings.Contains(got, "ajoutée") {
+		t.Errorf("docker sans gel :\n%s", got)
+	}
+	// Outil retiré : rien de plus lancé.
+	old := weakCfg()
+	old.Tools.Zip = "/usr/bin/zip"
+	if got := Weakenings(old, weakCfg()); len(got) != 0 {
+		t.Errorf("outil retiré : %q", got)
+	}
+}

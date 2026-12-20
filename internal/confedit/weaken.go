@@ -2,6 +2,7 @@ package confedit
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
@@ -13,7 +14,8 @@ import (
 // (EVO-31) : bilan retiré ou changé, job retiré ou source changée, exclusions
 // ajoutées, delete posé, garde-fou relâché, filtre include, every ou days
 // restreints, planification moins fréquente,
-// préparation retirée, test de restauration retiré. Vide : rien d'affaibli (ou
+// préparation retirée, test de restauration retiré ; et ce qui étend ce que
+// l'agent lance : préparation ajoutée, gel docker, pre_tasks/post_tasks, outils. Vide : rien d'affaibli (ou
 // ancienne configuration inconnue).
 func Weakenings(old, cur *config.Config) []string {
 	if old == nil || cur == nil {
@@ -85,6 +87,36 @@ func Weakenings(old, cur *config.Config) []string {
 		if !preps[p.ID] {
 			add("préparation %s (%s) retirée", p.ID, p.Type)
 		}
+	}
+
+	// Ce qui étend ce que l'agent lance ou touche sur le poste : une préparation
+	// ajoutée, un gel de conteneurs (le service rejoint le groupe docker), une tâche
+	// avant ou après la sauvegarde, un outil changé. Signalé en alerte : un tel
+	// changement doit être voulu.
+	oldPreps := map[string]config.Prepare{}
+	for _, p := range old.Prepare {
+		oldPreps[p.ID] = p
+	}
+	for _, p := range cur.Prepare {
+		o, ok := oldPreps[p.ID]
+		switch {
+		case !ok:
+			add("préparation %s (%s) ajoutée", p.ID, p.Type)
+		case o.Type != p.Type:
+			add("préparation %s changée de type (%s → %s)", p.ID, o.Type, p.Type)
+		}
+		if p.Type == config.PrepareDocker && p.Paused() && (!ok || o.Type != config.PrepareDocker || !o.Paused()) {
+			add("préparation %s : gel des conteneurs (le service rejoint le groupe docker)", p.ID)
+		}
+	}
+	if !reflect.DeepEqual(old.PreTasks, cur.PreTasks) {
+		add("tâches avant la sauvegarde (pre_tasks) changées")
+	}
+	if !reflect.DeepEqual(old.PostTasks, cur.PostTasks) {
+		add("tâches après la sauvegarde (post_tasks) changées")
+	}
+	for _, t := range toolChanges(old.Tools, cur.Tools) {
+		add("outil %s changé", t)
 	}
 
 	if verifyOn(old) && !verifyOn(cur) {
@@ -188,6 +220,21 @@ func runsIn(s config.Schedule) int {
 		n++
 	}
 	return n
+}
+
+// toolChanges : noms (tels qu'écrits dans tools) des outils dont le chemin a changé
+// ou qui ont été ajoutés.
+func toolChanges(o, n config.Tools) []string {
+	var out []string
+	for _, t := range []struct{ name, o, n string }{
+		{"pg_dump", o.PgDump, n.PgDump}, {"mysqldump", o.MySQLDump, n.MySQLDump},
+		{"sqlcmd", o.SQLCmd, n.SQLCmd}, {"zip", o.Zip, n.Zip}, {"gpg", o.GPG, n.GPG},
+	} {
+		if t.n != "" && t.n != t.o {
+			out = append(out, t.name)
+		}
+	}
+	return out
 }
 
 // verifyOn : un test de restauration est planifié.

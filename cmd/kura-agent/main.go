@@ -101,7 +101,8 @@ Commandes :
   uninstall    retire la tâche, le compte et l'exécutable ; --purge efface aussi les données ;
                signalé en alerte à la destination du bilan
   suspend      suspend la planification (ex. 1h, tomorrow = demain 08:00) ; off pour reprendre ;
-               signalé à la destination du bilan (alerte si une exécution planifiée est sautée)
+               signalé à la destination du bilan (alerte si une exécution planifiée est sautée,
+               puis à chaque passage sauté) ; refusée sans destination connue, sauf --force
   tray         icône de la barre de notification (kura-agentw.exe, lancée à l'ouverture de session)
   self-update  installe la dernière version publiée sur GitHub, attestation de release
                vérifiée, en gardant la précédente (--rollback la remet) ; console
@@ -217,8 +218,12 @@ func cmdRun(args []string) int {
 	}
 	if *scheduled {
 		if sp, err := state.ReadSuspension(paths.SuspendFile()); err == nil && sp.Active(time.Now()) {
-			fmt.Printf("planification suspendue jusqu'au %s : rien à faire\n", sp.Until.Local().Format("02/01/2006 15:04"))
-			return runner.ExitOK
+			skip, msg, err := scheduledSuspension(sp, state.Posted(paths.SuspendFile(), sp), signalConfig(), time.Now(), signalProtection)
+			fmt.Println(msg)
+			warnSignal(err)
+			if skip {
+				return runner.ExitOK
+			}
 		}
 	}
 	if *catchUp {

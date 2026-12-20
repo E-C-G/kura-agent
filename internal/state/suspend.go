@@ -150,3 +150,19 @@ func ReadLines(path string) ([][]byte, error) {
 	}
 	return splitLines(data), nil
 }
+
+// Posted indique si la suspension s a été posée par kura-agent suspend : la
+// commande note chaque suspension dans suspensions.jsonl, et la dernière entrée du
+// journal est alors s elle-même. Un suspend.json écrit autrement (à la main, par un
+// autre programme) n'y correspond pas.
+func Posted(suspendFile string, s *Suspension) bool {
+	if s == nil {
+		return false
+	}
+	log := ReadSuspensionLog(suspendFile)
+	if len(log) == 0 {
+		return false
+	}
+	l := log[len(log)-1]
+	return l.Until.Equal(s.Until) && l.At.Equal(s.At) && l.By == s.By
+}

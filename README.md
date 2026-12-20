@@ -556,6 +556,7 @@ le compte figure dans `tray.allow_run_now`.
 ```bat
 kura-agent suspend 4h          :: ou tomorrow (demain 08:00), 31 jours au plus
 kura-agent suspend off         :: reprise
+kura-agent suspend --force 4h  :: même sans destination du bilan connue (non signalée)
 ```
 Pendant une suspension, la tâche (`run --scheduled`) se termine aussitôt sans rien faire ; un
 `kura-agent run` lancé à la main n'est pas concerné. La suspension est signalée tout de suite à la
@@ -809,6 +810,8 @@ sauvegarde, à deux niveaux :
 | Événement | Quand | Niveau |
 | --- | --- | --- |
 | Suspension | `kura-agent suspend`, **Suspendre** de l'icône | alerte si au moins une exécution planifiée tombe dans la suspension, trace sinon |
+| Passage planifié pendant une suspension | chaque `run --scheduled` sauté | alerte, à chaque passage |
+| Suspension posée hors de Kura | `run --scheduled` devant un `suspend.json` que `kura-agent suspend` n'a pas écrit | alerte ; la suspension est ignorée et la sauvegarde a lieu |
 | Reprise | `kura-agent suspend off`, pendant une suspension | trace |
 | Désinstallation | `kura-agent uninstall`, avant tout retrait | alerte |
 | Configuration modifiée | `config apply`, éditeur de l'icône, `install` sur une configuration différente | alerte si elle affaiblit la protection, trace sinon |
@@ -819,8 +822,20 @@ retire un job ou change sa source, ajoute des exclusions à un job, pose `delete
 garde-fou (`min_source_files` abaissé, `max_deletes` ou `max_delete_ratio` relevé ou mis à 0),
 espace la planification (moins de déclenchements sur 14 jours), restreint un job (`include` posé
 ou motif retiré, `every` allongé, jours `days` retirés), retire une préparation ou le test
-de restauration (`verify` retiré ou `every: off`). Si elle retire ou change `notify.report`,
+de restauration (`verify` retiré ou `every: off`). Elle l'affaiblit aussi quand elle étend ce
+que l'agent lance sur le poste : préparation ajoutée ou changée de type, gel des conteneurs
+d'un `docker_volume` (le service rejoint alors le groupe `docker`), `pre_tasks` ou `post_tasks`
+changées, outil de `tools` ajouté ou changé. Si elle retire ou change `notify.report`,
 l'alerte part sur l'**ancienne** destination, celle que l'on surveille ; la nouvelle reçoit une trace.
+
+**Suspension toujours signalée.** `kura-agent suspend` prend la destination du bilan dans la
+configuration installée ou, si elle est illisible, dans sa copie de référence `config.known.yaml`.
+Sans aucune destination connue, la suspension est refusée (code 2), sauf avec `--force`. Si
+l'envoi échoue, la commande le dit, et le signal repart de toute façon à chaque passage planifié :
+tant que dure la suspension, chaque `run --scheduled` envoie une alerte « passage planifié sauté »,
+et le check reste en échec. Chaque suspension est notée dans `suspensions.jsonl` ; un
+`suspend.json` qui ne correspond pas à la dernière entrée n'a pas été posé par la commande : il
+est ignoré et signalé.
 
 Corps du signal healthchecks :
 
