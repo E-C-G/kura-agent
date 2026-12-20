@@ -234,7 +234,7 @@ func openInstallPackage(sys system, file string) (pack.Contents, error) {
 		fmt.Fprintln(sys.out, "mot de passe incorrect")
 	}
 	switch {
-	case c.Kind == pack.KindCredentials:
+	case c.Kind == pack.KindCredentials || c.Kind == pack.KindSigningKey:
 		return c, errors.New("ce paquet n'apporte qu'une clé : l'importer avec « kura-agent import " + file + " »")
 	case c.Kind != pack.KindInstall:
 		return c, fmt.Errorf("paquet de type %q : pas un paquet d'installation", c.Kind)

@@ -43,7 +43,8 @@ le code `*_windows.go` ne se teste pas ici.
   `restore`, `self-update`, `import`, `credentials`, `tray`…). Un seul `main` ; Windows compile aussi
   `kura-agentw.exe` (`-H=windowsgui`).
 - `pkg/config/` : format YAML, `credential:<nom>`, validation (positions ligne/colonne).
-- `pkg/pack/` : paquet `.kura` chiffré (scellé ailleurs, ouvert par `import` et `install --package`).
+- `pkg/pack/` : paquet `.kura` chiffré (scellé ailleurs, ouvert par `import` et `install --package`) ;
+  secret `ed25519` (clé de signature des certificats de PRA) et paquet `signing_key`.
 - `internal/runner/` : orchestration d'une exécution, préparations, codes de sortie.
 - `internal/awscli/` : commandes `aws s3 sync`, lecture de leur sortie. `internal/awsinstall/` :
   installation de la CLI AWS (signature Amazon, PGP, pkg notarisé).
@@ -53,6 +54,9 @@ le code `*_windows.go` ne se teste pas ici.
 - `internal/restore/` : versions du bucket (SDK AWS), état à une date, écriture confinée.
 - `internal/verify/` : test de restauration (`kura-agent verify`, EVO-04) : échantillon relu
   depuis le bucket, ETag, source, contrôles des préparations, `verify.json`, `verifications.jsonl`.
+- `internal/certificate/` : certificat de PRA (EVO-22) : RPO tiré de `internal/history`, RTO,
+  périmètre, signature par la clé `pra-signing` du coffre, dossier `certificates` (24 derniers).
+- `pkg/pra/` : format `kura-pra` v1 du certificat, signature et vérification Ed25519 (importé par kura-ctl).
 - `internal/report/` : bilan healthchecks/webhook, file d'attente `pending`.
 - `internal/state/` : `status.json`, `history.jsonl` (`logging.history_days`), quarantaine, suspension
   (`suspend.json`, journal `suspensions.jsonl`).
@@ -92,7 +96,7 @@ le code `*_windows.go` ne se teste pas ici.
 - **Garde-fou.** Source absente = erreur, jamais une suppression
   (`TestMissingSourceIsAnErrorNotADeletion`) ; revérifié avant chaque nouvelle tentative ;
   `--force-deletes` ne force jamais une source vide (`internal/runner/runner_test.go`).
-- **API publique de `pkg/`.** `pkg/config` et `pkg/pack` sont importés par d'autres modules :
+- **API publique de `pkg/`.** `pkg/config`, `pkg/pack` et `pkg/pra` sont importés par d'autres modules :
   ne pas renommer ni retirer un symbole exporté sans nécessité.
 - **Format `.kura`** (`pkg/pack/pack.go`) : `kura-pack` v1, PBKDF2-SHA256 + AES-256-GCM, en-tête en
   données authentifiées (`TestTamperedHeaderRejected`). Tout changement garde la lecture de la v1.

@@ -90,6 +90,12 @@ func Text(r Result, head string, limit int) string {
 	if r.LastSuccess != nil {
 		fmt.Fprintf(&b, "Dernière sauvegarde réussie : il y a %s\n", ago(time.Duration(r.LastSuccessAgeS*float64(time.Second))))
 	}
+	switch {
+	case r.Certificate != nil:
+		fmt.Fprintf(&b, "Certificat de PRA %s, empreinte %s, clé %s\n", r.Certificate.Number, r.Certificate.Digest, r.Certificate.Key)
+	case r.CertificateError != "":
+		fmt.Fprintf(&b, "Certificat de PRA refusé : %s\n", r.CertificateError)
+	}
 	for _, j := range r.Jobs {
 		fmt.Fprintf(&b, "job %s : %s, %d fichier(s), %s", j.ID, Label(j.Result), j.Files, sizeLabel(j.Bytes))
 		if j.Prepare == "" {

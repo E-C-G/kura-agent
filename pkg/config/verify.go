@@ -29,6 +29,9 @@ type Verify struct {
 	// absent : notify.report (signal /log sur le check de la sauvegarde, ou message
 	// verify_finished du webhook).
 	Report *Report `yaml:"report"`
+	// Certificate : chaque test planifié réussi ou partiel produit un certificat de PRA
+	// signé (EVO-22), avec la clé de signature du coffre (credential:pra-signing).
+	Certificate bool `yaml:"certificate"`
 }
 
 // Valeurs par défaut et bornes de la section verify.
@@ -90,6 +93,7 @@ type VerifySettings struct {
 	Jobs        []string
 	Timeout     time.Duration
 	Report      *Report // verify.report ; nil : notify.report
+	Certificate bool    // verify.certificate
 }
 
 // VerifySettings renvoie les réglages du test de restauration.
@@ -119,6 +123,7 @@ func (c *Config) VerifySettings() VerifySettings {
 	}
 	s.Jobs = v.Jobs
 	s.Report = v.Report
+	s.Certificate = v.Certificate
 	return s
 }
 

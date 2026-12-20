@@ -21,6 +21,7 @@ var commandNeeds = map[string][]platform.Feature{
 	"import":      {platform.Vault},
 	"restore":     {platform.Vault},
 	"verify":      {platform.Vault},
+	"certificate": {platform.Vault},
 	"install":     {platform.Install, platform.Scheduling, platform.Vault, platform.AWSCLISetup}, // icône : si elle existe
 	"config":      {platform.Install, platform.Scheduling, platform.Vault},
 	"uninstall":   {platform.Install, platform.Scheduling},
@@ -33,6 +34,8 @@ func unsupportedCode(cmd string) int {
 	switch cmd {
 	case "run", "validate", "verify":
 		return runner.ExitConfig
+	case "certificate":
+		return exitCertRefused
 	}
 	return 2
 }

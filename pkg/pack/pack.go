@@ -18,9 +18,11 @@ package pack
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/ed25519"
 	"crypto/pbkdf2"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,19 +46,33 @@ const (
 const (
 	KindCredentials = "credentials"  // clé seule, configuration inchangée : kura-agent import
 	KindInstall     = "installation" // configuration et secrets : kura-agent install --package
+	// KindSigningKey : clé de signature des certificats de PRA seule (EVO-22), pour un
+	// poste déjà installé : ni clé Wasabi ni configuration ; kura-agent import.
+	KindSigningKey = "signing_key"
 )
+
+// Types de secret d'un paquet.
+const (
+	CredentialAWS     = "aws"     // paire de clés d'accès
+	CredentialSecret  = "secret"  // valeur (jeton, URL de ping, mot de passe)
+	CredentialEd25519 = "ed25519" // clé privée de signature (EVO-22), graine en base64
+)
+
+// SigningCredential : nom, dans le coffre du poste, de la clé de signature des
+// certificats de PRA (EVO-22). Un secret ed25519 ne porte que ce nom.
+const SigningCredential = "pra-signing"
 
 // MaxConfigSize : taille maximale de la configuration d'un paquet d'installation.
 const MaxConfigSize = 256 << 10
 
 // Kinds connus de cette version.
-var knownKinds = map[string]bool{KindCredentials: true, KindInstall: true}
+var knownKinds = map[string]bool{KindCredentials: true, KindInstall: true, KindSigningKey: true}
 
 // Credential est un secret à ranger dans le coffre du poste sous Name, référencé
 // dans la configuration par credential:<Name>.
 type Credential struct {
 	Name            string `json:"name"`
-	Kind            string `json:"kind"` // "aws" (paire de clés) | "secret"
+	Kind            string `json:"kind"` // "aws" (paire de clés) | "secret" | "ed25519" (graine en base64 dans Value)
 	AccessKeyID     string `json:"access_key_id,omitempty"`
 	SecretAccessKey string `json:"secret_access_key,omitempty"`
 	Value           string `json:"value,omitempty"`
@@ -109,6 +125,7 @@ func (c Contents) Validate() error {
 		return fmt.Errorf("paquet %q avec une configuration", c.Kind)
 	}
 	seen := map[string]bool{}
+	signing := 0
 	for _, cr := range c.Credentials {
 		if !CredentialName.MatchString(cr.Name) {
 			return fmt.Errorf("nom de secret invalide : %q (minuscules, chiffres et '-', 40 caractères au plus)", cr.Name)
@@ -126,11 +143,46 @@ func (c Contents) Validate() error {
 			if cr.Value == "" {
 				return fmt.Errorf("secret %q vide", cr.Name)
 			}
+		case CredentialEd25519:
+			if cr.Name != SigningCredential {
+				return fmt.Errorf("secret %q : une clé de signature se nomme %s", cr.Name, SigningCredential)
+			}
+			if _, err := SigningKey(cr.Value); err != nil {
+				return fmt.Errorf("secret %q : %w", cr.Name, err)
+			}
+			signing++
 		default:
 			return fmt.Errorf("secret %q : type %q inconnu", cr.Name, cr.Kind)
 		}
+		if c.Kind == KindSigningKey && cr.Kind != CredentialEd25519 {
+			return fmt.Errorf("paquet « clé de signature seule » avec le secret %q de type %q", cr.Name, cr.Kind)
+		}
+	}
+	if c.Kind == KindSigningKey && signing == 0 {
+		return errors.New("paquet « clé de signature seule » sans clé de signature")
 	}
 	return nil
+}
+
+// NewSigningCredential tire une clé de signature Ed25519 pour un poste (EVO-22) : le
+// secret à mettre dans le paquet, et la clé publique que la console garde.
+func NewSigningCredential() (Credential, ed25519.PublicKey, error) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return Credential{}, nil, err
+	}
+	return Credential{Name: SigningCredential, Kind: CredentialEd25519,
+		Value: base64.StdEncoding.EncodeToString(priv.Seed())}, pub, nil
+}
+
+// SigningKey relit une clé de signature (graine Ed25519 de 32 octets en base64, valeur
+// d'un secret ed25519 et du coffre du poste).
+func SigningKey(value string) (ed25519.PrivateKey, error) {
+	seed, err := base64.StdEncoding.DecodeString(strings.TrimSpace(value))
+	if err != nil || len(seed) != ed25519.SeedSize {
+		return nil, errors.New("clé de signature illisible (graine Ed25519 de 32 octets en base64 attendue)")
+	}
+	return ed25519.NewKeyFromSeed(seed), nil
 }
 
 type header struct {

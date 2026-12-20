@@ -6,12 +6,13 @@
 //
 // Le test ne fait que des lectures dans le bucket (ListObjectVersions, GetObject avec
 // versionId, comme restore) et ne touche ni aux sources ni à la zone de préparation.
-// L'agent ne détient aucune clé privée : un chiffré gpg ou age n'est contrôlé que dans
-// sa structure.
+// L'agent ne détient aucune clé privée de déchiffrement : un chiffré gpg ou age n'est
+// contrôlé que dans sa structure.
 package verify
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -29,8 +30,7 @@ import (
 	"github.com/E-C-G/kura-agent/pkg/config"
 )
 
-// Codes de sortie de kura-agent verify (table du README). EVO-22 ajoutera le sien
-// (certificat refusé) à la suite.
+// Codes de sortie de kura-agent verify (table du README).
 const (
 	ExitOK        = 0 // test réussi
 	ExitPartial   = 1 // contrôle impossible, plafond atteint, résultat ancien
@@ -39,6 +39,9 @@ const (
 	ExitRefused   = 4 // sauvegarde ou restauration en cours, droits, espace disque
 	ExitBucket    = 5 // bucket injoignable ou clé refusée
 	ExitCancelled = 6 // annulé
+	// ExitCertificate : test réussi ou partiel, certificat de PRA demandé mais refusé
+	// (clé de signature absente ou illisible, écriture impossible) ; EVO-22.
+	ExitCertificate = 7
 )
 
 // Résultats d'un test, d'un job ou d'une préparation.
@@ -94,6 +97,20 @@ type Result struct {
 	ConfigSHA256 string            `json:"config_sha256,omitempty"`
 	Message      string            `json:"message,omitempty"`
 	Warnings     []string          `json:"warnings,omitempty"`
+	// Certificate : certificat de PRA produit par ce test (EVO-22) ; CertificateError :
+	// certificat demandé mais refusé (code ExitCertificate).
+	Certificate      *CertificateRef `json:"certificate,omitempty"`
+	CertificateError string          `json:"certificate_error,omitempty"`
+}
+
+// CertificateRef : certificat de PRA d'un test. Signed (le fichier entier) ne part que
+// dans le message verify_finished du webhook, jamais dans verify.json.
+type CertificateRef struct {
+	Number string          `json:"number"`
+	Digest string          `json:"sha256"` // empreinte du certificat (pra.Digest)
+	Key    string          `json:"key"`    // empreinte de la clé du poste
+	File   string          `json:"file"`   // nom du fichier dans <données>/certificates
+	Signed json.RawMessage `json:"signed,omitempty"`
 }
 
 // Phases : durée de chaque étape, en secondes.
@@ -175,6 +192,9 @@ type Options struct {
 	JobIDs    []string // vide : verify.jobs, ou tous les jobs
 	Plan      bool     // inventaire et échantillon, sans rien télécharger
 	Scheduled bool     // lancé par run (test dû)
+	// Certificate : certificat de PRA demandé (verify --certificate, verify.certificate
+	// pour un test planifié) ; produit par Deps.Certify si le test est réussi ou partiel.
+	Certificate bool
 }
 
 // Deps : ce que le test demande au système, remplaçable en test.
@@ -200,6 +220,9 @@ type Deps struct {
 	Windows    bool
 	Tools      map[string]string
 	ConfigSHA  string
+	// Certify signe et garde le certificat de PRA d'un test réussi ou partiel (EVO-22) ;
+	// nil : certificat refusé (clé de signature indisponible).
+	Certify func(r Result) (*CertificateRef, error)
 }
 
 func (d *Deps) defaults() {

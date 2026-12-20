@@ -12,6 +12,7 @@ import (
 	"github.com/E-C-G/kura-agent/internal/creds"
 	"github.com/E-C-G/kura-agent/pkg/config"
 	"github.com/E-C-G/kura-agent/pkg/pack"
+	"github.com/E-C-G/kura-agent/pkg/pra"
 )
 
 type importHarness struct {
@@ -147,5 +148,32 @@ func TestImportRefusesInstallPackage(t *testing.T) {
 	}
 	if len(h.tested) != 0 {
 		t.Fatal("clé testée")
+	}
+}
+
+// Paquet « clé de signature seule » : rangé sans tester de clé Wasabi, empreinte affichée,
+// valeur jamais affichée.
+func TestImportSigningKey(t *testing.T) {
+	cr, pub, _ := pack.NewSigningCredential()
+	h := newImportHarness(t, func(c *pack.Contents) {
+		c.Kind = pack.KindSigningKey
+		c.Credentials = []pack.Credential{cr}
+	})
+	h.im.store.Init()
+	h.im.store.Set("wasabi", "ANCIENNE:ancien")
+	if err := h.im.run(h.file, "config.yaml", false, false, false); err != nil {
+		t.Fatalf("%v\n%s", err, h.out)
+	}
+	if len(h.tested) != 0 {
+		t.Fatal("clé Wasabi testée pour une clé de signature")
+	}
+	if v, _ := h.im.store.Get(pack.SigningCredential); v != cr.Value {
+		t.Fatal("clé de signature non rangée")
+	}
+	if v, _ := h.im.store.Get("wasabi"); v != "ANCIENNE:ancien" {
+		t.Fatal("clé Wasabi touchée")
+	}
+	if !strings.Contains(h.out.String(), pra.Fingerprint(pub)) || strings.Contains(h.out.String(), cr.Value) {
+		t.Fatalf("sortie :\n%s", h.out)
 	}
 }

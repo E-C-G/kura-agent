@@ -2,6 +2,7 @@ package pack
 
 import (
 	"bytes"
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -115,5 +116,42 @@ func TestInstallPackage(t *testing.T) {
 	k.Config = "version: 1"
 	if err := k.Validate(); err == nil {
 		t.Fatal("paquet de clé seule avec configuration accepté")
+	}
+}
+
+func TestSigningKeyPack(t *testing.T) {
+	cr, pub, err := NewSigningCredential()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := Contents{Kind: KindSigningKey, Client: "acme", Host: "SRV01", Bucket: "acme-srv01", Credentials: []Credential{cr}}
+	data, err := Seal(c, "K7QM-2XRT-9HWB-P4NC-VJ3F", 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Open(data, "k7qm2xrt9hwbp4ncvj3f")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k, err := SigningKey(got.Credentials[0].Value)
+	if err != nil || !k.Public().(ed25519.PublicKey).Equal(pub) {
+		t.Fatalf("clé relue : %v", err)
+	}
+	// Installation complète avec clé de signature : accepté.
+	inst := Contents{Kind: KindInstall, Bucket: "b", Config: "version: 1\n",
+		Credentials: []Credential{{Name: "wasabi", Kind: "aws", AccessKeyID: "A", SecretAccessKey: "S"}, cr}}
+	if err := inst.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	bad := []Contents{
+		{Kind: KindSigningKey, Bucket: "b", Credentials: []Credential{{Name: "wasabi", Kind: "aws", AccessKeyID: "A", SecretAccessKey: "S"}}},
+		{Kind: KindSigningKey, Bucket: "b", Credentials: []Credential{{Name: "autre", Kind: CredentialEd25519, Value: cr.Value}}},
+		{Kind: KindSigningKey, Bucket: "b", Credentials: []Credential{{Name: SigningCredential, Kind: CredentialEd25519, Value: "trop-court"}}},
+		{Kind: KindSigningKey, Bucket: "b", Credentials: []Credential{cr, {Name: "hc", Kind: "secret", Value: "x"}}},
+	}
+	for i, c := range bad {
+		if err := c.Validate(); err == nil {
+			t.Errorf("cas %d accepté", i)
+		}
 	}
 }

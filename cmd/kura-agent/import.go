@@ -1,6 +1,7 @@
 package main
 
 import (
+	"crypto/ed25519"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/E-C-G/kura-agent/internal/setup"
 	"github.com/E-C-G/kura-agent/pkg/config"
 	"github.com/E-C-G/kura-agent/pkg/pack"
+	"github.com/E-C-G/kura-agent/pkg/pra"
 )
 
 // importer regroupe ce que l'import touche, remplaçable dans les tests.
@@ -139,11 +141,20 @@ func (im importer) run(file, cfgPath string, noTest, force, keep bool) error {
 			return fmt.Errorf("enregistrement de %s : %w", cr.Name, err)
 		}
 		fmt.Fprintf(im.out, "OK     secret %s enregistré\n", cr.Name)
+		if cr.Kind == pack.CredentialEd25519 {
+			if k, err := pack.SigningKey(cr.Value); err == nil {
+				fmt.Fprintf(im.out, "       clé de signature des certificats de PRA, empreinte %s\n", pra.Fingerprint(k.Public().(ed25519.PublicKey)))
+			}
+		}
 	}
 	if !keep {
 		if err := im.remove(file); err == nil {
 			fmt.Fprintf(im.out, "fichier %s supprimé\n", file)
 		}
+	}
+	if c.Kind == pack.KindSigningKey {
+		fmt.Fprintln(im.out, "Terminé. Les tests de restauration lancés avec --certificate (ou planifiés avec verify.certificate: true) produiront un certificat de PRA signé par cette clé.")
+		return nil
 	}
 	fmt.Fprintln(im.out, "Terminé. La prochaine sauvegarde utilisera la nouvelle clé ; confirmer l'installation dans la console une fois cette sauvegarde réussie.")
 	return nil

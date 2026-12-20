@@ -27,6 +27,7 @@ func TestVerifySection(t *testing.T) {
   max_bytes: 20GB
   jobs: [data]
   timeout: 3h
+  certificate: true
   report:
     type: healthchecks
     url: credential:hc-verify
@@ -36,7 +37,7 @@ func TestVerifySection(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := c.VerifySettings()
-	if s.Every != 30*24*time.Hour || s.SampleFiles != 0 || s.MaxBytes != 20*GB || s.Timeout != 3*time.Hour || s.Report == nil || len(s.Jobs) != 1 {
+	if s.Every != 30*24*time.Hour || s.SampleFiles != 0 || s.MaxBytes != 20*GB || s.Timeout != 3*time.Hour || s.Report == nil || len(s.Jobs) != 1 || !s.Certificate {
 		t.Fatalf("%+v", s)
 	}
 	found := false

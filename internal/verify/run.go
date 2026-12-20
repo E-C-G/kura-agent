@@ -444,6 +444,7 @@ func (t *test) finish(ctx context.Context) {
 		r.ThroughputBps = int64(float64(r.Bytes) / r.Phases.DownloadS)
 	}
 	t.logf("résultat : %s (code %d)", r.Result, r.ExitCode)
+	signed := t.certify()
 
 	if t.d.ResultFile != "" {
 		if err := state.WriteAtomic(t.d.ResultFile, r); err != nil {
@@ -458,10 +459,50 @@ func (t *test) finish(ctx context.Context) {
 	if t.d.Reporter != nil && !r.Partial {
 		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
-		if err := t.d.Reporter.Finish(rctx, *r); err != nil {
+		sent := *r
+		if r.Certificate != nil {
+			c := *r.Certificate
+			c.Signed = signed
+			sent.Certificate = &c
+		}
+		if err := t.d.Reporter.Finish(rctx, sent); err != nil {
 			t.logf("bilan du test non envoyé : %v", err)
 		}
 	}
+}
+
+// certify : certificat de PRA d'un test complet réussi ou partiel, s'il est demandé
+// (EVO-22). Refusé, le test garde son résultat et finit en code ExitCertificate. Renvoie
+// le fichier signé, pour le webhook.
+func (t *test) certify() json.RawMessage {
+	r := t.res
+	if !t.opt.Certificate {
+		return nil
+	}
+	if r.Result != ResultOK && r.Result != ResultPartial {
+		t.logf("certificat de PRA : aucun, le test est %s", Label(r.Result))
+		return nil
+	}
+	if r.Partial {
+		t.logf("certificat de PRA : aucun pour un test limité à certains jobs (--job)")
+		return nil
+	}
+	var ref *CertificateRef
+	err := errors.New("clé de signature indisponible")
+	if t.d.Certify != nil {
+		ref, err = t.d.Certify(*r)
+	}
+	if err != nil {
+		r.CertificateError = err.Error()
+		r.ExitCode = ExitCertificate
+		t.logf("certificat de PRA refusé : %v", err)
+		return nil
+	}
+	signed := ref.Signed
+	ref.Signed = nil
+	r.Certificate = ref
+	t.logf("certificat de PRA %s : %s (empreinte %s, clé %s)", ref.Number, ref.File, ref.Digest, ref.Key)
+	return signed
 }
 
 // jobResult : résultat d'un job d'après ses fichiers et ses contrôles.

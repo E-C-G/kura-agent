@@ -15,6 +15,7 @@
 //	export SQL Server             prepare (db_export sqlserver)   oui       non (à venir)
 //	volumes Docker                prepare (docker_volume)         non       Linux
 //	test de restauration          verify                          oui       oui (SQL Server : Windows, comme l'export)
+//	certificat de PRA             certificate, pkg/pra            oui       oui
 //
 // Hors Windows, une fonction non encore écrite renvoie une NotImplementedError, et les
 // commandes qui en ont besoin s'arrêtent dès le départ avec un message clair. Les
