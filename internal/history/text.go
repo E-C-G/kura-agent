@@ -115,6 +115,19 @@ func WriteText(w io.Writer, rep Report, o TextOptions) {
 	} else {
 		fmt.Fprintf(tw, "Durée\t–\n")
 	}
+	if v := rep.Verifications; v != nil {
+		line := Plural(v.Count, "sur la période", "sur la période")
+		switch {
+		case v.LastOK != nil:
+			line += ", dernier ok le " + dayTime(*v.LastOK)
+		default:
+			line += ", aucun ok"
+		}
+		if v.Last != nil && v.LastResult != "ok" {
+			line += fmt.Sprintf(" ; dernier test %s le %s", v.LastLabel, dayTime(*v.Last))
+		}
+		fmt.Fprintf(tw, "Tests de restauration\t%s\n", line)
+	}
 	tw.Flush()
 
 	if len(rep.Jobs) > 0 {

@@ -82,6 +82,19 @@ func LockedFile() string { return filepath.Join(DataDir(), "locked.json") }
 // gel pour être dégelés par l'exécution suivante si l'agent est tué entre-temps.
 func DockerPausedFile() string { return filepath.Join(DataDir(), "docker-paused.json") }
 
+// VerifyFile : dernier test de restauration (kura-agent verify, status).
+func VerifyFile() string { return filepath.Join(DataDir(), "verify.json") }
+
+// VerificationsFile : une ligne par test de restauration, les 200 derniers.
+func VerificationsFile() string { return filepath.Join(DataDir(), "verifications.jsonl") }
+
+// VerifyDir : copies téléchargées par un test de restauration, effacées à sa fin
+// (réservé aux administrateurs, ou au compte de l'agent en 0700).
+func VerifyDir() string { return filepath.Join(DataDir(), "verify") }
+
+// VerifyLogsDir : journaux des tests de restauration (un dossier par test).
+func VerifyLogsDir() string { return filepath.Join(current().logs, "verify") }
+
 // RestoreFile : dernière restauration (kura-agent status).
 func RestoreFile() string { return filepath.Join(DataDir(), "restore.json") }
 

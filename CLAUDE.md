@@ -51,6 +51,8 @@ le code `*_windows.go` ne se teste pas ici.
 - `internal/prepare/` : préparations (outils vérifiés, zone `staging`, zip, `db_export`,
   `docker_volume`, gpg, age). `internal/docker/` : API Docker Engine par socket Unix.
 - `internal/restore/` : versions du bucket (SDK AWS), état à une date, écriture confinée.
+- `internal/verify/` : test de restauration (`kura-agent verify`, EVO-04) : échantillon relu
+  depuis le bucket, ETag, source, contrôles des préparations, `verify.json`, `verifications.jsonl`.
 - `internal/report/` : bilan healthchecks/webhook, file d'attente `pending`.
 - `internal/state/` : `status.json`, `history.jsonl` (`logging.history_days`), quarantaine, suspension
   (`suspend.json`, journal `suspensions.jsonl`).

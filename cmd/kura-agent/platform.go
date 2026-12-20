@@ -20,6 +20,7 @@ var commandNeeds = map[string][]platform.Feature{
 	"credentials": {platform.Vault},
 	"import":      {platform.Vault},
 	"restore":     {platform.Vault},
+	"verify":      {platform.Vault},
 	"install":     {platform.Install, platform.Scheduling, platform.Vault, platform.AWSCLISetup}, // icône : si elle existe
 	"config":      {platform.Install, platform.Scheduling, platform.Vault},
 	"uninstall":   {platform.Install, platform.Scheduling},
@@ -30,7 +31,7 @@ var commandNeeds = map[string][]platform.Feature{
 // unsupportedCode : code de sortie d'une commande refusée sur ce système.
 func unsupportedCode(cmd string) int {
 	switch cmd {
-	case "run", "validate":
+	case "run", "validate", "verify":
 		return runner.ExitConfig
 	}
 	return 2

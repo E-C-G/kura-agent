@@ -61,6 +61,9 @@ type Owner struct {
 // ErrLink : lien symbolique ou jonction dans la destination.
 var ErrLink = errors.New("lien symbolique ou jonction dans la destination : fichier non restauré")
 
+// ErrAltered : la version reçue n'a pas la taille ou l'empreinte annoncées par le bucket.
+var ErrAltered = errors.New("version altérée en route")
+
 // ErrExists : un fichier occupe déjà la place.
 var ErrExists = errors.New("un fichier existe déjà à cet emplacement")
 
@@ -332,10 +335,10 @@ func (d *Dest) fetchIn(ctx context.Context, g Getter, dir, rel string, v Version
 		return "", fmt.Errorf("lecture interrompue : %w", err)
 	}
 	if n != v.Size || (obj.Size >= 0 && obj.Size != v.Size) {
-		return "", fmt.Errorf("taille reçue %d octets, %d attendus : version altérée en route", n, v.Size)
+		return "", fmt.Errorf("taille reçue %d octets, %d attendus : %w", n, v.Size, ErrAltered)
 	}
 	if obj.MD5 != "" && hex.EncodeToString(h.Sum(nil)) != obj.MD5 {
-		return "", errors.New("empreinte différente de celle du bucket : version altérée en route")
+		return "", fmt.Errorf("empreinte différente de celle du bucket : %w", ErrAltered)
 	}
 	if err = f.Sync(); err != nil {
 		return "", err

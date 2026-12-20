@@ -26,9 +26,10 @@ Console d'administration associée : [E-C-G/kura-ctl](https://github.com/E-C-G/k
 | 10 | Modifier la configuration installée : `config apply`, éditeur de l'icône après l'invite UAC (lot 1) ; aides (exclure un fichier en échec, simulation) (lot 2) | lot 1 **fait** |
 | 11 | Bilan plus complet (EVO-19) : durées, phases, tentatives, gel Docker, pré-tâches, prochaine exécution, schéma 2 du webhook (lot 1) ; machine, espace libre et seuil, `include_machine` (lot 2) ; icône : fenêtre de détails, état orange sous le seuil d'espace libre, durée dans le menu (lot 3) | **fait** |
 | 12 | Historique (EVO-20) : `kura-agent history` (résumé de la période, jobs, préparations, exécutions, `--json`), `logging.history_days` (lot 1) ; onglet « 30 derniers jours » de la fenêtre de détails de l'icône (lot 2) | **fait** |
+| 13 | Test de restauration (EVO-04) : `kura-agent verify`, section `verify`, échantillon, tailles et ETag, comparaison à la source, `verify.json`, `verifications.jsonl`, bilan et `verify_finished` (lot 1) ; contrôles des préparations (zip, PostgreSQL, MySQL et MariaDB, SQL Server, Docker, gpg, age) et fraîcheur (lot 2) ; test lancé par `run` quand il est dû, `status`, `history`, fenêtre de détails de l'icône (lot 3) | **fait** |
 
 Commandes disponibles : `run`, `validate`, `status`, `history`, `credentials`, `import`, `install`, `config`,
-`uninstall`, `suspend`, `tray`, `self-update`, `restore`, `version`.
+`uninstall`, `suspend`, `tray`, `self-update`, `restore`, `verify`, `version`.
 
 ## Systèmes pris en charge
 
@@ -49,6 +50,7 @@ séparées, un fichier par système, et recensées dans `internal/platform` :
 | fermeture d'applications | `procs` (pré-tâches) | oui | non pris en charge |
 | export SQL Server | `prepare` (`db_export`, `engine: sqlserver`) | oui | non pris en charge (PostgreSQL, MySQL : oui) |
 | volumes Docker | `prepare` (`docker_volume`), `docker` | non pris en charge | Linux : oui (Docker Engine, root) ; macOS : non pris en charge |
+| test de restauration | `verify` | oui | oui ; le contrôle d'une sauvegarde SQL Server (`RESTORE VERIFYONLY`) suit l'export SQL Server, Windows seul |
 
 Hors Windows, une commande qui a besoin d'une fonction absente s'arrête tout de suite et dit ce
 qui manque. Sous Linux, toutes les commandes fonctionnent sauf `tray` (avec `sudo` pour le coffre
@@ -1512,6 +1514,162 @@ interrompue (relancer la même commande) · 3 configuration illisible, chemin ho
 jobs, clé absente · 4 refusé (droits, options, destination, confirmation, espace disque) ·
 5 bucket injoignable ou clé refusée, rien n'a été écrit.
 
+### Tester la restauration : `kura-agent verify`
+
+Le bilan de chaque nuit dit « la synchronisation a réussi », pas « ce qui est dans le bucket se
+relit ». `verify` le prouve à intervalle régulier : il relit depuis le bucket un échantillon des
+dernières versions, dans un dossier temporaire réservé à l'agent, contrôle chaque fichier et
+chaque résultat de préparation, mesure la durée et le débit, garde le résultat sur le poste et
+l'envoie au bilan. Comme `restore`, il ne fait que des lectures (`ListBucketVersions`,
+`GetObjectVersion`, clé du poste, SDK AWS) et ne touche ni aux sources ni à la zone `staging`.
+Console d'administration (`sudo` sous Linux et macOS).
+
+```sh
+kura-agent verify                    # test maintenant, dû ou non
+kura-agent verify --job compta       # un ou plusieurs jobs seulement (aucun bilan envoyé)
+kura-agent verify --plan             # inventaire et échantillon, sans rien télécharger
+kura-agent verify --json             # résultat en JSON (format de verify.json)
+kura-agent verify --last             # dernier résultat, sans refaire le test
+```
+
+Configuration (section facultative, ajoutée au format `version: 1`) :
+
+```yaml
+verify:
+  every: 7d               # de 1d à 90d, 7d par défaut ; off : jamais planifié, commande manuelle seule
+  sample_files: 20        # fichiers tirés au hasard par job de fichiers (0 : résultats de préparation seuls)
+  max_bytes: 5GB          # plafond téléchargé par test
+  jobs: [compta, data]    # facultatif ; absent : tous les jobs
+  timeout: 2h             # défaut 2 h
+  report:                 # facultatif ; absent : notify.report (voir plus bas)
+    type: healthchecks
+    url: credential:hc-verify   # URL de ping du check du test, rangée dans le coffre
+```
+
+Sans section `verify`, aucun test n'est planifié et la commande manuelle prend ces valeurs par
+défaut. Le maximum de 90 jours suit la durée de garde des versions du bucket. `validate` vérifie
+la section (jobs connus, `every` de 1d à 90d) et avertit : jobs chiffrés, dont le test ne relira que
+la structure ; plafond plus petit que le dernier résultat d'une préparation testée ; volume relu
+sur 30 jours (`max_bytes` × tests sur 30 jours) au-delà du volume du bucket noté au dernier test,
+au-delà duquel la sortie n'est plus gratuite chez Wasabi.
+
+**Planification.** Pas de tâche planifiée de plus : à la fin d'une sauvegarde planifiée réussie
+(code 0 ou 1), complète et réelle, `run` lance le test si le dernier date de plus de `every` (à
+2 h près, pour qu'il retombe le même jour de la semaine), dans le même processus et sous le même
+verrou. Le bilan de la sauvegarde part d'abord, celui du test ensuite : un test en échec ne change
+jamais le code de sortie ni le bilan de `run`. Une sauvegarde en erreur, partielle (`--job`) ou en
+simulation ne lance jamais de test.
+
+**Déroulé.**
+
+1. Verrou de la sauvegarde (`run.lock`) : refusé (code 4) si une sauvegarde ou une restauration en
+   place tourne ; une sauvegarde planifiée qui tombe pendant le test finit en « déjà en cours ».
+2. Inventaire : pour chaque job, l'état le plus récent du bucket sous sa destination (comme
+   `restore --list`, fichiers supprimés exclus) ; préfixes en quarantaine laissés de côté et signalés.
+3. Échantillon : par job de fichiers, `sample_files` fichiers au hasard plus le plus récent ; par
+   job qui envoie un résultat de préparation, tout le résultat. Les résultats de préparation passent
+   d'abord sous le plafond `max_bytes` ; ce qui dépasse est « non testé, plafond atteint ».
+4. Espace : volume de l'échantillon comparé à l'espace libre du disque des données, avec la réserve
+   de 2 Go de la zone `staging` ; sinon arrêt avant toute lecture (échec, code 4, espace au bilan).
+5. Téléchargement dans `<données>/verify/<run_id>/` (administrateurs seuls sous Windows ; compte de
+   l'agent en 0700 ailleurs ; jamais un lien), 8 fichiers à la fois, par le code de `restore`
+   (fichier temporaire, `os.Root`, aucun écrasement, fichiers réservés aux administrateurs).
+6. Contrôles (tableau ci-dessous), puis fraîcheur des résultats de préparation.
+7. Nettoyage : le dossier du test est effacé à la fin, réussi ou non, et au début de chaque test et
+   de chaque `run` s'il en reste (arrêt brutal).
+
+| Ce qui est relu | Contrôle |
+| --- | --- |
+| Tout fichier | taille égale à celle de la version ; MD5 comparé à l'ETag (MD5 des parties de 8 Mio pour un envoi en plusieurs parties) ; un ETag d'une autre forme : taille seule (`etag_unchecked`) |
+| Fichier inchangé sur le poste depuis l'envoi (même taille, pas modifié après la version) | même empreinte que le fichier du poste (`source_ok`) ; un fichier modifié depuis n'est pas comparé (`source_changed`) ; même date et même taille mais contenu différent : avertissement (`source_different`) |
+| Archive zip | chaque entrée relue, sommes CRC comparées, nombre d'entrées ; en plus `7z t` quand `tools.zip` est 7-Zip |
+| Export PostgreSQL (`.dump`) | en-tête `PGDMP`, puis `pg_restore --list` (outil voisin de `tools.pg_dump`) ; `globals.sql` présent |
+| Export MySQL, MariaDB (`.sql.gz`) | décompression complète (CRC gzip), dernière ligne `-- Dump completed` |
+| Sauvegarde SQL Server (`.bak`, Windows) | `RESTORE VERIFYONLY … WITH CHECKSUM` par `tools.sqlcmd` ; le compte du service SQL Server reçoit le droit sur le seul dossier de la copie, retiré aussitôt après |
+| Volume Docker (`.tar.gz`) | archive tar lue jusqu'au bout, nombre d'entrées |
+| Chiffré gpg | paquets OpenPGP parcourus jusqu'à la fin : un paquet de chiffrement par clé déclarée, un seul paquet de données chiffrées, complet ; puis `gpg --list-packets` avec le trousseau des clés publiques déclarées (aucune autre clé) |
+| Chiffré age | en-tête age valide, autant de destinataires que déclarés, taille cohérente avec les blocs de 64 Kio |
+
+L'agent ne détient aucune clé privée : un chiffré gpg ou age n'est contrôlé que dans sa structure
+(« structure seule, contenu non relu », compté ok), jamais une relecture du contenu prétendue. Une
+coupure à l'intérieur du dernier bloc d'un chiffré age ne se voit pas sans la clé : la taille et
+l'empreinte comparées au bucket prouvent seulement que la copie est celle envoyée. Fraîcheur : la
+version la plus récente d'un résultat de préparation doit dater d'après la dernière exécution
+réussie de son job, moins 24 h ; sinon avertissement « résultat ancien ».
+
+**Résultat.** **ok** : tout l'échantillon relu et contrôlé. **Partiel** : au moins un contrôle
+impossible (plafond atteint, outil absent, préfixe en quarantaine, durée `timeout` atteinte), un
+fichier différent de la source à date égale ou un résultat ancien, sans aucun échec. **Échec** :
+un fichier illisible, une empreinte différente, un contrôle de préparation qui échoue, le bucket
+injoignable, l'espace disque insuffisant.
+
+Sur le poste : `verify.json` (dernier test, lu par `kura-agent status` : « Dernier test de
+restauration : ok, 14/12 03:12, 1,8 Go relus en 4 min 10 s »), `verifications.jsonl` (une ligne par
+test, 200 derniers, à part de `history.jsonl` ; `kura-agent history` en tire la ligne « Tests de
+restauration »), et `logs/verify/<run_id>/verify.log` : une ligne par fichier relu (`OK`,
+`DIFFÉRENT`, `ILLISIBLE`, `NON TESTÉ`, avec version, date et taille) et la sortie des outils de
+contrôle. `run_id` d'un test : `verify-AAAA-MM-JJ_HHMM`. La fenêtre de détails de l'icône affiche
+le dernier test et son résultat.
+
+**Bilan.** Avec `verify.report` (recommandé), le test a son propre check healthchecks : `/start`,
+puis succès pour un test ok, `/fail` pour un test partiel ou en échec (régler la période du check
+sur `every`). Sans `verify.report`, un seul signal `/log` sur le check de la sauvegarde : il
+s'inscrit au journal sans changer l'état du check, donc un échec n'alerte pas. Un test manuel
+envoie son bilan comme un test planifié, sauf avec `--plan` ou `--job`. Corps du signal :
+
+```text
+kura-agent 0.26.0 sur SRV01
+Test de restauration verify-2026-12-14_0312 : ok (code 0), 4 min 10 s, 1,8 Go relus à 7,4 Mo/s
+Dernière sauvegarde réussie : il y a 4 h 40 min
+job data : ok, 21 fichier(s), 412 Mo, 21 empreinte(s) identique(s), 9 identique(s) à la source
+job compta : ok, 1 fichier(s), 52 Mo, chiffré age (structure seule, contenu non relu)
+job gestion : ok, 1 fichier(s), 1,3 Go, contrôle sqlserver_bak ok
+préparation gestion-db (db_export sqlserver) : ok, RESTORE VERIFYONLY
+```
+
+Webhook (`verify.report` ou `notify.report` de type webhook) : message `verify_finished`, même
+transport et même signature HMAC que `run_finished`, schéma 1, sans file d'attente. Ni chemin ni
+nom de fichier : des nombres, des identifiants de jobs et de préparations. `total_files` et
+`total_bytes` (état du job dans le bucket) servent à estimer la durée d'une restauration complète.
+
+```json
+{
+  "event": "verify_finished", "schema": 1, "host": "SRV01", "profile": "acme-srv01", "bucket": "acme-srv01",
+  "run_id": "verify-2026-12-14_0312", "result": "ok", "exit_code": 0,
+  "started_at": "2026-12-14T03:12:04+01:00", "ended_at": "2026-12-14T03:16:14+01:00", "duration_s": 250.2,
+  "phases": { "list_s": 6.1, "download_s": 221.7, "checks_s": 22.4 },
+  "bytes": 1932735283, "files": 22, "throughput_bps": 8718000, "max_bytes": 5368709120,
+  "last_success": "2026-12-13T22:31:40+01:00", "last_success_age_s": 16824,
+  "jobs": [
+    { "id": "data", "result": "ok", "files": 21, "bytes": 432013312, "sampled": 21, "sampled_bytes": 432013312,
+      "total_files": 48210, "total_bytes": 96120000000, "etag_ok": 21, "source_ok": 9, "source_changed": 12 },
+    { "id": "compta", "result": "ok", "files": 1, "bytes": 52428800, "sampled": 1, "sampled_bytes": 52428800,
+      "total_files": 1, "total_bytes": 52428800, "etag_ok": 1, "source_ok": 0, "prepare": "compta-chiffre",
+      "checks": [{ "type": "age", "result": "structure_only", "files": 1 }],
+      "newest_version": "2026-12-13T22:20:11Z" }
+  ],
+  "prepares": [
+    { "id": "compta-chiffre", "type": "age", "input": "compta-zip", "result": "ok", "check": "structure_only", "files": 1 }
+  ],
+  "tools": { "agent": "0.26.0", "aws_cli": "2.27.3" },
+  "config_sha256": "…", "agent_version": "0.26.0", "sent_at": "2026-12-14T02:16:15Z"
+}
+```
+
+Codes de sortie de `verify` :
+
+| Code | Signification |
+| --- | --- |
+| 0 | Test réussi |
+| 1 | Test partiel (contrôle impossible, plafond atteint, résultat ancien) |
+| 2 | Test en échec (fichier illisible, empreinte différente, contrôle de préparation en échec) |
+| 3 | Configuration invalide, outil introuvable, clé absente |
+| 4 | Refusé : sauvegarde ou restauration en cours, droits, espace disque |
+| 5 | Bucket injoignable ou clé refusée |
+| 6 | Annulé |
+
+Constantes dans `internal/verify` ; le certificat de PRA (EVO-22) ajoutera son code à la suite.
+
 ## Codes de sortie de `run`
 
 | Code | Signification |
@@ -1540,6 +1698,9 @@ C:\ProgramData\Kura\
 ├── suspend.json             suspension en cours (kura-agent suspend)
 ├── suspensions.jsonl        suspensions et reprises (1 000 dernières), lues par kura-agent history
 ├── restore.json             dernière restauration (kura-agent status)
+├── verify.json              dernier test de restauration (kura-agent verify, status, icône)
+├── verifications.jsonl      une ligne par test de restauration (200 derniers)
+├── verify\                  copies d'un test de restauration le temps du test, effacées à la fin (administrateurs)
 ├── locked.json              fichiers verrouillés tolérés (locked_files), suivis jusqu'à leur envoi
 ├── docker-paused.json       conteneurs gelés par la préparation en cours (Linux, docker_volume)
 ├── credentials\             secrets chiffrés (administrateurs seulement)
@@ -1550,6 +1711,7 @@ C:\ProgramData\Kura\
 └── logs\
     ├── config-changes.log   modifications de la configuration (config apply, éditeur de l'icône)
     ├── restore-20261028-111203.log   une restauration, une ligne par fichier
+    ├── verify\verify-2026-12-14_0312\verify.log   un test de restauration, une ligne par fichier relu
     └── runs\2026-10-24_2230\
         ├── run.log          déroulé de l'exécution
         ├── data.log         commandes et sortie brute d'aws pour le job "data"
@@ -1589,6 +1751,7 @@ internal/paths/     emplacements sur disque
 internal/selfupdate/ nouvelles versions : releases GitHub, attestation de release vérifiée (sigstore-go)
 internal/prepare/   préparations : outils vérifiés (droits, version), zone de préparation, archive zip
 internal/restore/   restauration : chemin → clé, versions du bucket (SDK AWS), état à une date, écriture confinée
+internal/verify/    test de restauration : inventaire, échantillon, téléchargement, ETag, source, contrôles des préparations, verify.json
 ```
 
 `internal/runner` ne dépend d'aucune interface graphique : ses tests utilisent une fausse CLI AWS

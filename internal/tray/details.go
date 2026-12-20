@@ -12,6 +12,7 @@ import (
 	"github.com/E-C-G/kura-agent/internal/report"
 	"github.com/E-C-G/kura-agent/internal/schedtask"
 	"github.com/E-C-G/kura-agent/internal/state"
+	"github.com/E-C-G/kura-agent/internal/verify"
 	"github.com/E-C-G/kura-agent/pkg/config"
 )
 
@@ -197,4 +198,24 @@ func HistoryDetails(in HistoryInput) string {
 	}
 	b.WriteString("\nDétail, autre période, liste des exécutions : kura-agent history (--days 90, --runs all, --json).\n")
 	return b.String()
+}
+
+// VerifySection : dernier test de restauration (verify.json), à la suite des détails ;
+// vide sans test enregistré. « Tester maintenant » relève d'EVO-23.
+func VerifySection(file string) string {
+	r, err := verify.ReadLast(file)
+	if err != nil || r == nil {
+		return ""
+	}
+	s := "\n" + verify.StatusLine(r) + "\n"
+	for _, j := range r.Jobs {
+		if j.Result != verify.ResultOK {
+			s += fmt.Sprintf("  job %s : %s", j.ID, verify.Label(j.Result))
+			if j.Message != "" {
+				s += " — " + firstLine(j.Message)
+			}
+			s += "\n"
+		}
+	}
+	return s
 }

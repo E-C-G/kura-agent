@@ -58,21 +58,11 @@ func (d *Dest) Classify(it Item, replace bool) (Action, error) {
 	return ActReplace, nil
 }
 
-// sameContent compare le fichier à l'ETag de la version : MD5 du contenu pour un envoi
-// en une partie, MD5 des MD5 des parties de 8 Mio suivi de -N pour un envoi en
-// plusieurs. Un ETag d'une autre forme (autre taille de partie) compte comme différent :
-// le fichier est alors remplacé, l'actuel gardé à côté.
+// sameContent compare le fichier à l'ETag de la version (MatchETag). Un ETag d'une
+// autre forme (autre taille de partie) compte comme différent : le fichier est alors
+// remplacé, l'actuel gardé à côté.
 func (d *Dest) sameContent(rel string, v Version) (bool, error) {
-	etag := strings.ToLower(strings.Trim(v.ETag, `"`))
-	parts := 0
-	if i := strings.IndexByte(etag, '-'); i > 0 {
-		n, err := strconv.Atoi(etag[i+1:])
-		if err != nil || n < 1 || int64(n) != (v.Size+partSize-1)/partSize {
-			return false, nil
-		}
-		parts, etag = n, etag[:i]
-	}
-	if len(etag) != 32 {
+	if !ETagComparable(v.ETag, v.Size) {
 		return false, nil
 	}
 	f, err := d.root.Open(rel)
@@ -80,20 +70,77 @@ func (d *Dest) sameContent(rel string, v Version) (bool, error) {
 		return false, err
 	}
 	defer f.Close()
+	same, _, err := MatchETag(f, v.Size, v.ETag)
+	return same, err
+}
+
+// MatchETag (rel sous la destination) : voir MatchETag.
+func (d *Dest) MatchETag(rel string, v Version) (same, comparable bool, err error) {
+	if !ETagComparable(v.ETag, v.Size) {
+		return false, false, nil
+	}
+	f, err := d.root.Open(rel)
+	if err != nil {
+		return false, true, err
+	}
+	defer f.Close()
+	return MatchETag(f, v.Size, v.ETag)
+}
+
+// parseETag : empreinte et nombre de parties (0 : envoi en une partie) ; ok faux pour
+// un ETag d'une autre forme.
+func parseETag(etag string, size int64) (sum string, parts int, ok bool) {
+	e := strings.ToLower(strings.Trim(etag, `"`))
+	if i := strings.IndexByte(e, '-'); i > 0 {
+		n, err := strconv.Atoi(e[i+1:])
+		if err != nil || n < 1 || int64(n) != (size+partSize-1)/partSize {
+			return "", 0, false
+		}
+		parts, e = n, e[:i]
+	}
+	if etagMD5(e) == "" {
+		return "", 0, false
+	}
+	return e, parts, true
+}
+
+// ETagComparable : l'ETag se recalcule depuis le contenu (MD5 d'un envoi en une partie,
+// ou MD5 des parties de 8 Mio de la CLI AWS).
+func ETagComparable(etag string, size int64) bool {
+	_, _, ok := parseETag(etag, size)
+	return ok
+}
+
+// MatchETag compare un contenu à l'ETag d'une version : MD5 du contenu pour un envoi
+// en une partie, MD5 des MD5 des parties de 8 Mio suivi de -N pour un envoi en
+// plusieurs. comparable est faux pour un ETag d'une autre forme (autre taille de
+// partie) : rien n'est lu.
+func MatchETag(r io.Reader, size int64, etag string) (same, comparable bool, err error) {
+	sum, parts, ok := parseETag(etag, size)
+	if !ok {
+		return false, false, nil
+	}
 	if parts == 0 {
 		h := md5.New()
-		if _, err := io.Copy(h, f); err != nil {
-			return false, err
+		n, err := io.Copy(h, r)
+		if err != nil {
+			return false, true, err
 		}
-		return hex.EncodeToString(h.Sum(nil)) == etag, nil
+		return n == size && hex.EncodeToString(h.Sum(nil)) == sum, true, nil
 	}
 	all := md5.New()
+	var total int64
 	for range parts {
 		h := md5.New()
-		if _, err := io.CopyN(h, f, partSize); err != nil && !errors.Is(err, io.EOF) {
-			return false, err
+		n, err := io.CopyN(h, r, partSize)
+		if err != nil && !errors.Is(err, io.EOF) {
+			return false, true, err
 		}
+		total += n
 		all.Write(h.Sum(nil))
 	}
-	return hex.EncodeToString(all.Sum(nil)) == etag, nil
+	if extra, _ := io.CopyN(io.Discard, r, 1); extra > 0 {
+		return false, true, nil
+	}
+	return total == size && hex.EncodeToString(all.Sum(nil)) == sum, true, nil
 }

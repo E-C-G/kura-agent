@@ -110,7 +110,7 @@ func (a *app) detailsTexts() [2]string {
 	susp, _ := state.ReadSuspension(paths.SuspendFile())
 	host, _ := os.Hostname()
 	return [2]string{
-		tabLast: Details(a.status, a.cfg, susp, now),
+		tabLast: Details(a.status, a.cfg, susp, now) + VerifySection(paths.VerifyFile()),
 		tabHistory: HistoryDetails(HistoryInput{HistoryFile: paths.HistoryFile(), SuspendFile: paths.SuspendFile(),
 			Status: a.status, Config: a.cfg, Host: host, Now: now}),
 	}
