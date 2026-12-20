@@ -65,6 +65,9 @@ type Options struct {
 	JobIDs       []string // vide = tous les jobs
 	DryRun       bool     // simulation : rien n'est copié ni supprimé, Outlook n'est pas fermé
 	ForceDeletes bool     // lève le garde-fou de suppressions pour cette exécution
+	// Warnings : avertissements notés avant l'exécution (configuration modifiée hors
+	// de Kura, EVO-31), repris dans le bilan après ceux de l'espace libre.
+	Warnings []string
 }
 
 // Deps sont les dépendances système, remplaçables en test.
@@ -329,6 +332,7 @@ func Run(ctx context.Context, cfg *config.Config, opt Options, d Deps) (state.St
 	r.schedule(end)
 	r.st.Machine = d.Machine
 	r.disks()
+	r.st.Warnings = append(r.st.Warnings, opt.Warnings...)
 	if !opt.DryRun {
 		// Dernière réussite par job : seuls les jobs réellement synchronisés comptent.
 		allDone := len(jobs) == len(cfg.Jobs)

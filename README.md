@@ -27,6 +27,7 @@ Console d'administration associée : [E-C-G/kura-ctl](https://github.com/E-C-G/k
 | 11 | Bilan plus complet (EVO-19) : durées, phases, tentatives, gel Docker, pré-tâches, prochaine exécution, schéma 2 du webhook (lot 1) ; machine, espace libre et seuil, `include_machine` (lot 2) ; icône : fenêtre de détails, état orange sous le seuil d'espace libre, durée dans le menu (lot 3) | **fait** |
 | 12 | Historique (EVO-20) : `kura-agent history` (résumé de la période, jobs, préparations, exécutions, `--json`), `logging.history_days` (lot 1) ; onglet « 30 derniers jours » de la fenêtre de détails de l'icône (lot 2) | **fait** |
 | 13 | Test de restauration (EVO-04) : `kura-agent verify`, section `verify`, échantillon, tailles et ETag, comparaison à la source, `verify.json`, `verifications.jsonl`, bilan et `verify_finished` (lot 1) ; contrôles des préparations (zip, PostgreSQL, MySQL et MariaDB, SQL Server, Docker, gpg, age) et fraîcheur (lot 2) ; test lancé par `run` quand il est dû, `status`, `history`, fenêtre de détails de l'icône (lot 3) | **fait** |
+| 14 | Repérage d'une désactivation (EVO-31) : suspension, reprise, désinstallation, configuration modifiée (avec `config apply`, `install` ou hors de Kura) signalées tout de suite à la destination du bilan, en alerte quand la sauvegarde est coupée ou affaiblie ; message webhook `protection_changed` | **fait** |
 
 Commandes disponibles : `run`, `validate`, `status`, `history`, `credentials`, `import`, `install`, `config`,
 `uninstall`, `suspend`, `tray`, `self-update`, `restore`, `verify`, `version`.
@@ -356,7 +357,10 @@ kura-agent uninstall              :: tâches \Kura\Sync et \Kura\Restore, icône
 kura-agent uninstall --purge      :: efface aussi C:\ProgramData\Kura (configuration, secrets, journaux)
 ```
 
-`uninstall` refuse de s'exécuter pendant une sauvegarde.
+`uninstall` refuse de s'exécuter pendant une sauvegarde. Avant de retirer quoi que ce soit, il
+signale la désinstallation en **alerte** à la destination du bilan (healthchecks `<url>/fail`,
+webhook `protection_changed`, voir « Désactivation signalée ») ; une destination injoignable ne
+l'empêche pas. Après une désinstallation voulue, mettre le check en pause chez healthchecks.
 
 ### Modifier la configuration installée
 
@@ -388,8 +392,10 @@ installer la CLI AWS :
    remplace `config.yaml` ;
 5. réenregistre la planification seulement si `schedule`, `tray.users` ou `tray.allow_run_now`
    changent ; en cas d'échec, l'ancienne configuration et sa planification sont remises ;
-6. inscrit la modification dans `logs\config-changes.log` (comptes, copie, lignes changées) et,
-   avec healthchecks, envoie la ligne au journal du check (`<url>/log`, état inchangé).
+6. inscrit la modification dans `logs\config-changes.log` (comptes, copie, lignes changées),
+   garde la copie de référence `config.known.yaml` et signale la modification à la destination
+   du bilan : **alerte** si elle affaiblit la protection, trace sinon (voir « Désactivation
+   signalée »). `install` qui remplace une configuration différente fait de même.
 
 Codes de sortie : 0 appliquée ou inchangée, 2 refusée ou en échec (configuration installée inchangée).
 
@@ -539,7 +545,9 @@ kura-agent suspend 4h          :: ou tomorrow (demain 08:00), 31 jours au plus
 kura-agent suspend off         :: reprise
 ```
 Pendant une suspension, la tâche (`run --scheduled`) se termine aussitôt sans rien faire ; un
-`kura-agent run` lancé à la main n'est pas concerné. healthchecks signalera l'absence de signal.
+`kura-agent run` lancé à la main n'est pas concerné. La suspension est signalée tout de suite à la
+destination du bilan : en **alerte** si au moins une exécution planifiée tombe dedans, en trace
+sinon ; la reprise est une trace (voir « Désactivation signalée »).
 
 Pendant les essais : `run` ne dialogue qu'avec les icônes lancées depuis **son propre dossier**.
 Lancé depuis le dossier du zip, il ne joint pas les icônes installées dans `C:\Program Files\Kura`
@@ -765,6 +773,83 @@ fichiers ; il n'est pas mis en attente s'il ne passe pas.
 `mode` : `to` (dossier à part), `in_place` ou `replace` (`to` vaut alors `en place`) ;
 `result` : `ok`, `partial` (des fichiers en échec) ou `interrupted` ; `at` est absent pour
 l'état de la dernière sauvegarde.
+
+### Désactivation signalée (EVO-31)
+
+Un attaquant commence souvent par couper les sauvegardes. Sans signal, on ne le verrait qu'à
+l'absence de ping, au bout de la période et du délai de grâce du check (26 h pour une sauvegarde
+quotidienne). L'agent signale donc tout de suite, à `notify.report`, ce qui coupe ou modifie la
+sauvegarde, à deux niveaux :
+
+- **alerte** : healthchecks reçoit `<url>/fail` (le check passe en échec et prévient ; il repasse
+  au vert à la prochaine sauvegarde réussie) ;
+- **trace** : healthchecks reçoit `<url>/log` (journal du check, état inchangé).
+
+| Événement | Quand | Niveau |
+| --- | --- | --- |
+| Suspension | `kura-agent suspend`, **Suspendre** de l'icône | alerte si au moins une exécution planifiée tombe dans la suspension, trace sinon |
+| Reprise | `kura-agent suspend off`, pendant une suspension | trace |
+| Désinstallation | `kura-agent uninstall`, avant tout retrait | alerte |
+| Configuration modifiée | `config apply`, éditeur de l'icône, `install` sur une configuration différente | alerte si elle affaiblit la protection, trace sinon |
+| Configuration modifiée hors de Kura | début de l'exécution suivante | alerte si elle affaiblit la protection, trace sinon |
+
+Une modification **affaiblit la protection** quand elle retire ou change la destination du bilan,
+retire un job ou change sa source, ajoute des exclusions à un job, pose `delete: true`, relâche le
+garde-fou (`min_source_files` abaissé, `max_deletes` ou `max_delete_ratio` relevé ou mis à 0),
+espace la planification (moins de déclenchements sur 14 jours), retire une préparation ou le test
+de restauration (`verify` retiré ou `every: off`). Si elle retire ou change `notify.report`,
+l'alerte part sur l'**ancienne** destination, celle que l'on surveille ; la nouvelle reçoit une trace.
+
+Corps du signal healthchecks :
+
+```text
+kura-agent : configuration modifiée depuis l'icône par SRV01\admin (+2 −5 lignes ; copie config.yaml.20261220-101203.bak)
+protection affaiblie : job compta retiré ; exclusions ajoutées au job data (*.pst)
+```
+
+**Modification hors de Kura.** `install` et `config apply` gardent une copie de la configuration
+installée, `config.known.yaml`, dans le dossier de données (aucun secret : seulement des références
+`credential:`). Au début d'une exécution réelle de la configuration installée, l'agent compare
+`config.yaml` à cette copie : s'ils diffèrent, il signale la modification (avec sa date et les
+lignes changées), met la copie à jour, puis reprend la ligne dans les avertissements (`warnings`)
+du bilan. Une même modification n'est signalée qu'une fois. Sans copie (poste mis à jour depuis une
+version qui n'en gardait pas), elle est créée sans signal.
+
+Le webhook reçoit un message `protection_changed`, signé comme `run_finished` (jeton ou HMAC),
+sans file d'attente :
+
+```json
+{
+  "event": "protection_changed",
+  "schema": 1,
+  "host": "SRV01",
+  "profile": "acme-srv01",
+  "bucket": "acme-srv01",
+  "change": "config_changed",
+  "alert": true,
+  "by": "SRV01\\admin",
+  "at": "2026-12-20T10:12:03+01:00",
+  "reasons": ["job compta retiré", "exclusions ajoutées au job data (*.pst)"],
+  "summary": "configuration modifiée depuis l'icône par SRV01\\admin (+2 −5 lignes ; copie config.yaml.20261220-101203.bak)",
+  "agent_version": "0.27.0",
+  "sent_at": "2026-12-20T09:12:04Z"
+}
+```
+
+- `change` : `suspended`, `resumed`, `uninstalled`, `config_changed`, `config_changed_outside`.
+- `until` (date de fin) et `skipped_runs` (exécutions planifiées sautées) : suspension seulement.
+- `by` : compte qui a agi ; absent pour une modification hors de Kura (inconnu).
+- `reasons` : affaiblissements trouvés, liste vide sinon.
+
+Limites :
+
+- Un signal qui ne part pas (destination injoignable) est affiché par la commande, sans bloquer la
+  suspension, la désinstallation ni la modification.
+- Une **tâche planifiée désactivée ou supprimée hors de Kura** (`schtasks /change /disable`,
+  `systemctl disable kura-sync.timer`, `launchctl bootout`) n'est pas repérée : l'agent ne tourne
+  plus. Seule l'absence de ping alerte : garder un délai de grâce court sur le check.
+- Un administrateur qui coupe le réseau avant d'agir, ou modifie aussi `config.known.yaml`, n'est
+  pas signalé : le repérage vise l'action visible et l'erreur de manipulation.
 
 ### Historique des exécutions : `kura-agent history`
 
@@ -1707,6 +1792,7 @@ C:\ProgramData\Kura\
 ├── staging\                 préparations (archives) le temps d'une exécution, vidée à la fin
 ├── edit\                    éditeur de configuration : verrou, texte vérifié avant installation (administrateurs)
 ├── config.yaml.<date>.bak   versions précédentes de la configuration (20 au plus)
+├── config.known.yaml        dernière configuration installée ou vue par une exécution (repérage d'une modification hors de Kura)
 ├── pending\                 bilans webhook en attente de renvoi
 └── logs\
     ├── config-changes.log   modifications de la configuration (config apply, éditeur de l'icône)
@@ -1737,10 +1823,10 @@ internal/machine/   système de la machine pour le bilan (registre, os-release, 
 internal/diskfree/  espace libre et taille d'un volume, racine ou point de montage
 internal/state/     status.json, history.jsonl, locked.json, suspend.json et suspensions.jsonl
 internal/history/   bilan d'une période tiré de history.jsonl : prévues et manquées, taux, trous, durées, jobs, préparations ; texte (text.go) partagé par kura-agent history et l'icône
-internal/report/    bilan vers healthchecks (texte, text.go) ou webhook (JSON, schéma 2), file d'attente pending
+internal/report/    bilan vers healthchecks (texte, text.go) ou webhook (JSON, schéma 2), file d'attente pending ; signaux de désactivation (protection.go, protection_changed)
 internal/ipc/       dialogue run ↔ icône : messages JSON, canal nommé par session
 internal/tray/      icône : modèle d'affichage (portable), interface Win32, fenêtre de détails et son onglet « 30 derniers jours » (details.go portable), éditeur de configuration
-internal/confedit/  modification de la configuration : différences, secrets en clair, copies .bak, champs changés
+internal/confedit/  modification de la configuration : différences, secrets en clair, copies .bak, champs changés, affaiblissements de la protection (weaken.go)
 internal/creds/     coffre de secrets (DPAPI sous Windows, systemd-creds sous Linux, trousseau sous macOS)
 internal/platform/  fonctions dépendantes du système : ce qui est écrit pour chacun, « non pris en charge »
 internal/systemd/   planification Linux : kura-sync.service et kura-sync.timer, secrets du service (ImportCredential ou, avant systemd 254, LoadCredentialEncrypted), systemctl

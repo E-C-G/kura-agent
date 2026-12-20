@@ -95,8 +95,10 @@ Commandes :
                gardée (config.yaml.<date>.bak, 20 au plus), planification refaite si
                besoin ; rien ne change en cas d'échec ; console d'administration.
                edit : éditeur de l'icône (Windows), lancé après l'invite UAC
-  uninstall    retire la tâche, le compte et l'exécutable ; --purge efface aussi les données
-  suspend      suspend la planification (ex. 1h, tomorrow = demain 08:00) ; off pour reprendre
+  uninstall    retire la tâche, le compte et l'exécutable ; --purge efface aussi les données ;
+               signalé en alerte à la destination du bilan
+  suspend      suspend la planification (ex. 1h, tomorrow = demain 08:00) ; off pour reprendre ;
+               signalé à la destination du bilan (alerte si une exécution planifiée est sautée)
   tray         icône de la barre de notification (kura-agentw.exe, lancée à l'ouverture de session)
   self-update  installe la dernière version publiée sur GitHub, attestation de release
                vérifiée, en gardant la précédente (--rollback la remet) ; console
@@ -313,9 +315,17 @@ func cmdRun(args []string) int {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "bilan désactivé pour cette exécution :", err)
 	}
+	// Configuration installée modifiée hors de Kura depuis la dernière fois (EVO-31) :
+	// signalée avant la sauvegarde, et reprise dans les avertissements du bilan.
+	var warnings []string
+	if !*dryRun && samePath(*cfgPath, paths.ConfigFile()) {
+		if w := checkOutsideChange(*cfgPath, cfg); w != "" {
+			warnings = append(warnings, w)
+		}
+	}
 	// Système de la machine, pour le bilan : une valeur illisible est omise.
 	awsLine, _ := awsinstall.Version(aws)
-	st, err := runner.Run(ctx, cfg, runner.Options{JobIDs: jobs, DryRun: *dryRun, ForceDeletes: *force}, runner.Deps{
+	st, err := runner.Run(ctx, cfg, runner.Options{JobIDs: jobs, DryRun: *dryRun, ForceDeletes: *force, Warnings: warnings}, runner.Deps{
 		Exec:        execx.System{},
 		Procs:       procs.System(),
 		AWSCLI:      aws,

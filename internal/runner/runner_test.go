@@ -910,3 +910,18 @@ func TestLinkAppearingDuringSyncIsQuarantined(t *testing.T) {
 		t.Fatalf("quarantaine : %v", b.quarantined)
 	}
 }
+
+// EVO-31 : un avertissement noté avant l'exécution (configuration modifiée hors de
+// Kura) arrive dans le bilan et status.json, sans changer le résultat.
+func TestOptionWarningsReachReport(t *testing.T) {
+	b := newBench(t)
+	w := "configuration modifiée hors de Kura (+1 −0 lignes)"
+	st := b.run(context.Background(), Options{Warnings: []string{w}})
+	if st.ExitCode != ExitOK || len(st.Warnings) == 0 || st.Warnings[len(st.Warnings)-1] != w {
+		t.Fatalf("code %d, avertissements %q", st.ExitCode, st.Warnings)
+	}
+	saved, err := state.Read(filepath.Join(b.dir, "status.json"))
+	if err != nil || saved == nil || len(saved.Warnings) == 0 || saved.Warnings[len(saved.Warnings)-1] != w {
+		t.Fatalf("status.json : %+v, %v", saved, err)
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/E-C-G/kura-agent/internal/confedit"
+	"github.com/E-C-G/kura-agent/internal/report"
 	"github.com/E-C-G/kura-agent/pkg/config"
 )
 
@@ -100,6 +101,14 @@ func TestApplyAddsExclusion(t *testing.T) {
 	}
 	if len(f.reports) != 1 || !strings.Contains(f.reports[0], "par eric") {
 		t.Errorf("bilan : %q", f.reports)
+	}
+	// EVO-31 : une exclusion ajoutée affaiblit la protection : alerte.
+	if ev := f.events[0].ev; !ev.Alert || ev.Change != report.ChangeConfig || len(ev.Reasons) != 1 ||
+		!strings.Contains(ev.Reasons[0], "exclusions ajoutées au job data (*/outils/bin/ericbatd.log)") {
+		t.Errorf("signal : %+v", ev)
+	}
+	if mustRead(t, knownConfigFile(sys)) != next {
+		t.Error("copie de référence non mise à jour")
 	}
 	if !strings.Contains(res.Summary(), "+1 −0 lignes") {
 		t.Errorf("résumé : %s", res.Summary())
@@ -292,5 +301,55 @@ func TestReorderFlags(t *testing.T) {
 	got := strings.Join(reorderFlags([]string{"f.yaml", "--offline", "--expect-sha256", "ab"}), " ")
 	if got != "--offline --expect-sha256 ab f.yaml" {
 		t.Errorf("%s", got)
+	}
+}
+
+// EVO-31 : une modification sans effet sur la protection reste une trace ; retirer
+// la destination du bilan est une alerte, envoyée à l'ancienne destination.
+func TestApplySignalsWeakening(t *testing.T) {
+	f, sys, cur := installed(t)
+	next := cur + "# commentaire\n"
+	if _, err := applyConfig(sys, applyRequest{Text: []byte(next), By: "eric"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.events) != 1 || f.events[0].ev.Alert || len(f.events[0].ev.Reasons) != 0 {
+		t.Fatalf("trace attendue : %+v", f.events)
+	}
+	f.events = nil
+	i := strings.Index(next, "notify:")
+	bare := next[:i]
+	if _, err := applyConfig(sys, applyRequest{Text: []byte(bare), By: "eric"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.events) != 2 {
+		t.Fatalf("deux signaux attendus : %+v", f.events)
+	}
+	old, quiet := f.events[0], f.events[1]
+	if old.cfg.Notify.Report == nil || !old.ev.Alert || !strings.Contains(strings.Join(old.ev.Reasons, ";"), "notify.report) retirée") {
+		t.Errorf("alerte sur l'ancienne destination : %+v", old)
+	}
+	if quiet.cfg.Notify.Report != nil || quiet.ev.Alert {
+		t.Errorf("nouvelle configuration : %+v", quiet)
+	}
+}
+
+// install qui remplace une configuration différente : signalé comme config apply.
+func TestInstallOverSignalsChange(t *testing.T) {
+	f, sys, cur := installed(t)
+	if mustRead(t, knownConfigFile(sys)) != cur {
+		t.Fatal("install n'a pas gardé la copie de référence")
+	}
+	if len(f.events) != 0 {
+		t.Fatalf("premier install signalé : %+v", f.events)
+	}
+	src := filepath.Join(t.TempDir(), "autre.yaml")
+	next := strings.Replace(cur, "days: [mon, fri]", "days: [mon]", 1)
+	os.WriteFile(src, []byte(next), 0o644)
+	if code := install(sys, installOptions{cfgPath: src}); code != 0 {
+		t.Fatalf("install : code %d", code)
+	}
+	if len(f.events) != 1 || !f.events[0].ev.Alert || !strings.Contains(f.events[0].ev.Summary, "remplacée par install, par admin") ||
+		!strings.Contains(strings.Join(f.events[0].ev.Reasons, ";"), "planification moins fréquente (4 → 2") {
+		t.Fatalf("signal : %+v", f.events)
 	}
 }

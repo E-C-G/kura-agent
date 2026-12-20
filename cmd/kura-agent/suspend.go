@@ -40,22 +40,38 @@ func cmdSuspend(args []string) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
+	by := ""
+	if u, err := user.Current(); err == nil {
+		by = u.Username
+	}
 	if !on {
+		cur, _ := state.ReadSuspension(paths.SuspendFile())
 		if err := state.ClearSuspension(paths.SuspendFile()); err != nil {
 			fmt.Fprintln(os.Stderr, "reprise impossible (console d'administration ?) :", err)
 			return 2
 		}
 		fmt.Println("planification reprise")
+		// Trace seulement s'il y avait une suspension en cours.
+		if cur.Active(now) {
+			warnSignal(signalProtection(installedConfig(), resumeEvent(by, now)))
+		}
 		return 0
-	}
-	by := ""
-	if u, err := user.Current(); err == nil {
-		by = u.Username
 	}
 	if err := state.WriteSuspension(paths.SuspendFile(), state.Suspension{Until: until, By: by, At: now}); err != nil {
 		fmt.Fprintln(os.Stderr, "suspension impossible (console d'administration ?) :", err)
 		return 2
 	}
 	fmt.Printf("planification suspendue jusqu'au %s\n", until.Format("02/01/2006 15:04"))
+	if cfg := installedConfig(); cfg != nil {
+		warnSignal(signalProtection(cfg, suspendEvent(cfg.Schedule, until, by, now)))
+	}
 	return 0
+}
+
+// warnSignal affiche l'échec d'un signal (EVO-31) sans changer le code de sortie :
+// la suspension ou la reprise a eu lieu.
+func warnSignal(err error) {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "signal non envoyé à la destination du bilan :", err)
+	}
 }

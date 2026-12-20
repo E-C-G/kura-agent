@@ -17,6 +17,7 @@ import (
 	"github.com/E-C-G/kura-agent/internal/creds"
 	"github.com/E-C-G/kura-agent/internal/launchd"
 	"github.com/E-C-G/kura-agent/internal/lock"
+	"github.com/E-C-G/kura-agent/internal/report"
 	"github.com/E-C-G/kura-agent/internal/schedtask"
 	"github.com/E-C-G/kura-agent/internal/systemd"
 	"github.com/E-C-G/kura-agent/pkg/config"
@@ -46,7 +47,14 @@ type fakeSys struct {
 	busy       int    // acquireLock répond ErrBusy ce nombre de fois
 	audits     []string
 	reports    []string
-	systemd    int // version de systemd (0 : 255)
+	events     []sentEvent // signaux EVO-31, avec la configuration de leur destination
+	systemd    int         // version de systemd (0 : 255)
+}
+
+// sentEvent : un signal de désactivation et la configuration qui en donne la destination.
+type sentEvent struct {
+	cfg *config.Config
+	ev  report.ProtectionEvent
 }
 
 func (f *fakeSys) system(dir string) system {
@@ -123,13 +131,17 @@ func (f *fakeSys) system(dir string) system {
 		secureEditDir: func(d string) error { return os.MkdirAll(d, 0o700) },
 		installedExe:  func() string { return filepath.Join(dir, "prog", "kura-agent.exe") },
 		auditConfig:   func(e string) error { f.audits = append(f.audits, e); return nil },
-		reportConfig:  func(_ *config.Config, sum string) error { f.reports = append(f.reports, sum); return nil },
-		currentUser:   func() string { return "admin" },
-		vault:         creds.Store{Dir: filepath.Join(data, "credentials")},
-		dataDir:       data,
-		configFile:    filepath.Join(data, "config.yaml"),
-		awsWorkDir:    filepath.Join(data, "awscli"),
-		out:           &strings.Builder{},
+		reportConfig: func(c *config.Config, ev report.ProtectionEvent) error {
+			f.reports = append(f.reports, ev.Summary)
+			f.events = append(f.events, sentEvent{cfg: c, ev: ev})
+			return nil
+		},
+		currentUser: func() string { return "admin" },
+		vault:       creds.Store{Dir: filepath.Join(data, "credentials")},
+		dataDir:     data,
+		configFile:  filepath.Join(data, "config.yaml"),
+		awsWorkDir:  filepath.Join(data, "awscli"),
+		out:         &strings.Builder{},
 	}
 }
 
@@ -291,6 +303,9 @@ func TestUninstall(t *testing.T) {
 	}
 	if _, err := os.Stat(sys.dataDir); err != nil {
 		t.Fatal("données effacées sans --purge")
+	}
+	if len(f.events) != 0 {
+		t.Fatalf("signal sans configuration installée : %+v", f.events)
 	}
 	f = &fakeSys{t: t}
 	if code := uninstall(f.system(dir), true); code != 0 {
@@ -769,5 +784,33 @@ func TestInstallRestoreTask(t *testing.T) {
 		if !strings.Contains(f.restoreXML, w) {
 			t.Errorf("%q absent de la tâche de restauration :\n%s", w, f.restoreXML)
 		}
+	}
+}
+
+// EVO-31 : la désinstallation est signalée en alerte, avant tout retrait.
+func TestUninstallSignals(t *testing.T) {
+	dir := t.TempDir()
+	f := &fakeSys{t: t}
+	sys := f.system(dir)
+	src := writeConfig(t, dir, "")
+	if code := install(sys, installOptions{cfgPath: src}); code != 0 {
+		t.Fatalf("install : code %d", code)
+	}
+	f.calls = nil
+	if code := uninstall(sys, true); code != 0 {
+		t.Fatalf("code %d", code)
+	}
+	if len(f.events) != 1 {
+		t.Fatalf("signaux : %+v", f.events)
+	}
+	ev := f.events[0].ev
+	if !ev.Alert || ev.Change != report.ChangeUninstalled || !strings.Contains(ev.Summary, "désinstallé par admin (--purge") {
+		t.Fatalf("signal : %+v", ev)
+	}
+	if f.events[0].cfg.Notify.Report == nil {
+		t.Fatal("destination absente")
+	}
+	if !strings.Contains(sys.out.(*strings.Builder).String(), "désinstallation signalée à la destination du bilan (healthchecks)") {
+		t.Errorf("sortie : %s", sys.out)
 	}
 }
