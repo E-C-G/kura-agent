@@ -196,6 +196,7 @@ func WriteText(w io.Writer, rep Report, o TextOptions) {
 var runLabels = map[string]string{
 	state.ResultOK: "OK", state.ResultWarning: "AVERT.", state.ResultError: "ERREUR",
 	state.ResultGuard: "GARDE-FOU", state.ResultCancelled: "ANNULÉE", state.ResultSkipped: "SAUTÉ",
+	state.ResultNotDue: "PAS DÛ",
 }
 
 func runLabel(r string) string {

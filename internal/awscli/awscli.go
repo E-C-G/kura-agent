@@ -37,6 +37,16 @@ func SyncArgs(p config.Profile, j config.Job, dryRun bool) []string {
 	// v2 envoie la somme de contrôle en fin de requête (trailer), que Wasabi ne lit pas ;
 	// les envois en plusieurs parties (fichiers de plus de 8 Mo) échouaient en
 	// « Checksum Type mismatch … expected crc32, actual null ».
+	// La CLI applique ses filtres dans l'ordre, le dernier qui correspond l'emporte, et
+	// prend tout par défaut. Avec include : tout écarter, reprendre les motifs voulus,
+	// puis les exclusions du job ; les liens relevés par le runner sont à la fin de
+	// j.Exclude, donc toujours en dernier : aucun --include ne réintroduit un lien.
+	if len(j.Include) > 0 {
+		args = append(args, "--exclude", "*")
+		for _, in := range j.Include {
+			args = append(args, "--include", in)
+		}
+	}
 	for _, e := range j.Exclude {
 		args = append(args, "--exclude", e)
 	}
@@ -343,6 +353,21 @@ func skippedPath(l string) string {
 // ailleurs, chemins Unix tels quels.
 func ExcludeMatcher(source string, patterns []string) func(string) bool {
 	return excludeMatcher(source, patterns, runtime.GOOS == "windows")
+}
+
+// FilterMatcher dit si un chemin local est écarté par les filtres d'un job : hors des
+// motifs include (quand il y en a), ou pris par un motif exclude.
+func FilterMatcher(source string, include, exclude []string) func(string) bool {
+	return filterMatcher(source, include, exclude, runtime.GOOS == "windows")
+}
+
+func filterMatcher(source string, include, exclude []string, windows bool) func(string) bool {
+	excluded := excludeMatcher(source, exclude, windows)
+	if len(include) == 0 {
+		return excluded
+	}
+	included := excludeMatcher(source, include, windows)
+	return func(path string) bool { return !included(path) || excluded(path) }
 }
 
 func excludeMatcher(source string, patterns []string, windows bool) func(string) bool {

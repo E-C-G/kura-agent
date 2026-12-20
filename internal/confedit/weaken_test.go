@@ -3,6 +3,7 @@ package confedit
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/E-C-G/kura-agent/pkg/config"
 )
@@ -55,6 +56,30 @@ func TestWeakenings(t *testing.T) {
 	}
 	if strings.Contains(got, "max_delete_ratio") {
 		t.Errorf("plafond resserré pris pour un relâchement :\n%s", got)
+	}
+
+	// Fréquence et filtre par job (EVO-01).
+	cur = weakCfg()
+	cur.Jobs[0].Include = []string{"*.docx"}
+	cur.Jobs[0].Every = config.Duration{Duration: 7 * 24 * time.Hour}
+	cur.Jobs[0].Days = []string{"mon", "fri"}
+	got = strings.Join(Weakenings(weakCfg(), cur), "\n")
+	for _, want := range []string{
+		"filtre include posé sur le job data (*.docx)",
+		"job data moins fréquent (every : chaque exécution → 7d)",
+		"job data privé de jours (tue, wed, thu, sat, sun)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("absent : %s\nobtenu :\n%s", want, got)
+		}
+	}
+	old := cur
+	cur = weakCfg()
+	cur.Jobs[0].Include = []string{"*.docx", "*.xlsx"}
+	cur.Jobs[0].Every = config.Duration{Duration: 24 * time.Hour}
+	cur.Jobs[0].Days = nil
+	if w := Weakenings(old, cur); len(w) != 0 {
+		t.Fatalf("filtre élargi ou fréquence accrue signalés : %q", w)
 	}
 
 	// Renforcements : rien à signaler.

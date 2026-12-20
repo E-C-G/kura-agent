@@ -331,6 +331,7 @@ func (c *Config) Validate(opt ValidateOptions) error {
 		if j.DependsOnPreTask != "" && !preProcesses[strings.ToLower(j.DependsOnPreTask)] {
 			add(f+".depends_on_pre_task", "aucune pré-tâche ne ferme %q", j.DependsOnPreTask)
 		}
+		c.validateFrequency(f, j, add)
 	}
 
 	// Une préparation chiffrée sert par son chiffrement.

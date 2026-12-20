@@ -30,8 +30,9 @@ type webhook struct {
 
 // Schema : version du format du bilan run_finished. Un bilan sans schema est de la
 // version 1 (agents jusqu'à 0.23) ; la version 2 ajoute des champs sans rien changer
-// aux précédents.
-const Schema = 2
+// aux précédents ; la version 3 ajoute la valeur not_due de jobs[].result et
+// jobs[].next_due (fréquence par job).
+const Schema = 3
 
 // Payload est le bilan envoyé au webhook (format documenté dans le README).
 // Les champs existants ne sont jamais renommés ni retirés : on en ajoute.
@@ -110,6 +111,10 @@ type JobPart struct {
 	Attempts  int     `json:"attempts"`
 	DurationS float64 `json:"duration_s"`
 	GuardS    float64 `json:"guard_s,omitempty"` // contrôles avant synchronisation (garde-fou)
+
+	// Schéma 3.
+	// NextDue : prochain passage possible d'un job pas dû (result: not_due).
+	NextDue *time.Time `json:"next_due,omitempty"`
 }
 
 func (w *webhook) Name() string { return "webhook" }
@@ -161,7 +166,7 @@ func NewPayload(st state.Status, full bool, o Options) Payload {
 	for _, j := range st.Jobs {
 		p.Jobs = append(p.Jobs, JobPart{ID: j.ID, Result: j.Result, Uploaded: j.Uploaded,
 			Deleted: j.Deleted, Skipped: j.Skipped, Locked: j.Locked, ExitCode: j.ExitCode, Message: j.Message,
-			Attempts: j.Attempts, DurationS: j.DurationS, GuardS: j.GuardS})
+			Attempts: j.Attempts, DurationS: j.DurationS, GuardS: j.GuardS, NextDue: j.NextDue})
 	}
 	return p
 }

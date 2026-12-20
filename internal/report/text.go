@@ -229,6 +229,10 @@ func summaryParts(st state.Status) (first, msg string, pre, prep, jobs []string)
 }
 
 func jobLine(j state.JobStatus, withMessage bool) string {
+	if j.Result == state.ResultNotDue {
+		// Ni envoi ni durée : le message dit la dernière réussite et la prochaine date.
+		return fmt.Sprintf("job %s : %s\n", j.ID, j.Message)
+	}
 	l := fmt.Sprintf("job %s : %s, %d envoi(s), %d suppression(s)", j.ID, j.Result, j.Uploaded, j.Deleted)
 	if j.Skipped > 0 {
 		l += fmt.Sprintf(", %d ignoré(s)", j.Skipped)
