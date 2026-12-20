@@ -11,6 +11,8 @@
 package verify
 
 import (
+	"github.com/E-C-G/kura-agent/internal/safefile"
+
 	"context"
 	"encoding/json"
 	"errors"
@@ -386,7 +388,7 @@ func (t *test) openLog() error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(filepath.Join(dir, "verify.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	f, err := safefile.OpenAppend(filepath.Join(dir, "verify.log"), 0o644)
 	if err != nil {
 		return err
 	}

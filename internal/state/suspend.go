@@ -124,27 +124,8 @@ func splitLines(data []byte) [][]byte {
 
 // writeLines remplace path par lines, par fichier temporaire renommé (lecteurs
 // jamais face à un fichier à moitié écrit), lisible par tous.
-func writeLines(path, pattern string, lines [][]byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), pattern)
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(append(bytes.Join(lines, []byte("\n")), '\n')); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(0o644); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return rename(tmp.Name(), path)
+func writeLines(path, _ string, lines [][]byte) error {
+	return writeFile(path, append(bytes.Join(lines, []byte("\n")), '\n'), 0o644)
 }
 
 // AppendCapped ajoute v en JSON à la fin du fichier JSON Lines path et ne garde que

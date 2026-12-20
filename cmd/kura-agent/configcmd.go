@@ -1,6 +1,8 @@
 package main
 
 import (
+	"github.com/E-C-G/kura-agent/internal/safefile"
+
 	"bytes"
 	"errors"
 	"flag"
@@ -355,11 +357,7 @@ func restoreBackup(sys system, backup string) error {
 	if err != nil {
 		return err
 	}
-	tmp := sys.configFile + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, sys.configFile)
+	return safefile.WriteFile(sys.configFile, data, 0o644)
 }
 
 // reinstallSchedule réenregistre la planification (tâches Windows, timer systemd ou
@@ -444,18 +442,7 @@ func changeSummary(req applyRequest, res applyResult) string {
 // appendAudit ajoute entry au journal des modifications de la configuration.
 func appendAudit(dir string) func(string) error {
 	return func(entry string) error {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			return err
-		}
-		f, err := os.OpenFile(filepath.Join(dir, "config-changes.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
-		if err != nil {
-			return err
-		}
-		if _, err := f.WriteString(entry); err != nil {
-			f.Close()
-			return err
-		}
-		return f.Close()
+		return safefile.AppendFile(filepath.Join(dir, "config-changes.log"), []byte(entry), 0o644)
 	}
 }
 

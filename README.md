@@ -1992,6 +1992,15 @@ C:\ProgramData\Kura\
 
 `KURA_DATA_DIR` remplace `C:\ProgramData\Kura` (tests, développement).
 
+Sous Linux, `/var/lib/kura` et `/var/log/kura` appartiennent au compte du service, alors que des
+commandes lancées en root (`install`, `config apply`, `verify`, `suspend`, `self-update`) y
+écrivent. Aucune de ces écritures ne suit un lien (`internal/safefile`) : chaque dossier sous le
+plus proche parent de confiance est ouvert sans suivre de lien, un fichier est écrit par un
+temporaire au nom aléatoire créé en exclusif puis renommé, et un ajout en fin de journal refuse un
+lien, un fichier d'un autre compte ou à plusieurs liens physiques. Le dossier `edit` et celui du
+coffre refusent un lien et un autre propriétaire. Sous macOS, un outil de préparation qui porte une
+ACL étendue (ou dont l'ACL ne peut être lue) est refusé.
+
 ## Organisation du code
 
 ```text
@@ -2020,6 +2029,8 @@ internal/setup/     ACL, copie des fichiers, icône au démarrage, ancien compte
 internal/awsinstall/ CLI AWS absente : MSI fourni ou téléchargé, signature Amazon vérifiée, msiexec
 internal/schedtask/ tâches \Kura\Sync et \Kura\Restore : XML du Planificateur, schtasks
 internal/paths/     emplacements sur disque
+internal/safefile/  écritures dans les dossiers de l'agent sans jamais suivre un lien (temporaire exclusif renommé, ajout refusé sur un lien ou le fichier d'un autre compte)
+internal/secdir/    dossiers réservés : ACL et refus des points de reparse (Windows), refus d'un lien et d'un autre propriétaire (Linux, macOS)
 internal/selfupdate/ nouvelles versions : releases GitHub, attestation de release vérifiée (sigstore-go)
 internal/prepare/   préparations : outils vérifiés (droits, version), zone de préparation, archive zip
 internal/restore/   restauration : chemin → clé, versions du bucket (SDK AWS), état à une date, écriture confinée
