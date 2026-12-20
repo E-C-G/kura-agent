@@ -140,6 +140,9 @@ func main() {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
 	}
+	if platform.DevIgnored() {
+		fmt.Fprintln(os.Stderr, "KURA_DEV=1 ignoré : jamais avec les droits d'administration (root, administrateur ou SYSTEM)")
+	}
 	if _, ok := commandNeeds[os.Args[1]]; ok && !checkPlatform(os.Args[1], os.Stderr) {
 		os.Exit(unsupportedCode(os.Args[1]))
 	}
@@ -419,11 +422,10 @@ func resolveAWS(configured string) (string, error) {
 		}
 		return configured, nil
 	}
-	// Aussi à l'emplacement par défaut du MSI : juste après une installation par
-	// kura-agent install, le PATH des processus déjà lancés n'en sait encore rien.
+	// Emplacement officiel puis dossiers fixes d'administrateurs, jamais le PATH.
 	p, err := awsinstall.Find()
 	if err != nil {
-		return "", errors.New("aws introuvable dans le PATH : installer AWS CLI v2 (ou relancer kura-agent install) ou renseigner profile.aws_cli")
+		return "", fmt.Errorf("%w (ou relancer kura-agent install)", err)
 	}
 	return p, nil
 }
@@ -616,7 +618,8 @@ func reportOptions(cfg *config.Config) report.Options {
 	host, _ := os.Hostname()
 	return report.Options{Version: version, Host: host, Profile: cfg.Profile.Name,
 		Bucket: cfg.Profile.Bucket, PendingDir: paths.PendingDir(),
-		HideMachine: !cfg.Notify.Report.MachineIncluded()}
+		HideMachine:  !cfg.Notify.Report.MachineIncluded(),
+		AllowPrivate: cfg.Notify.Report != nil && cfg.Notify.Report.AllowPrivate}
 }
 
 func cmdCredentials(args []string) int {

@@ -1234,6 +1234,20 @@ func (r *run) preflight(ctx context.Context, j config.Job, out io.Writer, log *s
 	}
 	dec := guard.Evaluate(*j.Guard, census.Files, counts.Deleted)
 	log.Info("garde-fou", "fichiers_source", census.Files, "suppressions_prévues", counts.Deleted, "bloqué", dec.Blocked)
+	if !dec.Blocked || r.opt.ForceDeletes && dec.Kind != guard.TooFewFiles {
+		// La simulation a pu durer : la source est recomptée juste avant la
+		// synchronisation réelle. Vidée ou démontée entre-temps, rien ne part.
+		if again, err := guard.ScanFiltered(j.Source, j.Include, j.Exclude); err != nil || guard.Evaluate(*j.Guard, again.Files, 0).Kind == guard.TooFewFiles {
+			n := 0
+			if err == nil {
+				n = again.Files
+			}
+			js.Result = state.ResultGuard
+			js.Message = fmt.Sprintf("source passée à %d fichier(s) pendant la simulation (minimum %d) : synchronisation abandonnée, rien n'est modifié dans le bucket", n, j.Guard.MinSourceFiles)
+			log.Error("garde-fou : source changée avant la synchronisation réelle", "fichiers_avant", census.Files, "fichiers_après", n, "err", err)
+			return nil, j, false
+		}
+	}
 	if !dec.Blocked {
 		return &counts, j, true
 	}

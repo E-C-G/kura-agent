@@ -25,57 +25,51 @@ func System(out io.Writer, tempDir string) Installer {
 	}
 }
 
-// Find cherche aws à l'emplacement d'installation par défaut, puis dans le PATH (sous
-// macOS, dans les seuls dossiers du PATH du démon, MacSearchDirs). Sous Linux, la CLI
-// du paquet snap est écartée : snap-confine exige des droits que le service kura-sync
-// n'a pas (il ne garde que la lecture du disque), elle échoue donc sous le service
-// alors qu'elle marche avec sudo.
+// SearchDirs : dossiers où Find cherche aws après l'emplacement officiel, sous Linux
+// et macOS. Des dossiers fixes, modifiables par root seul, jamais le PATH : un dossier
+// du PATH modifiable par un utilisateur ne doit pas pouvoir substituer son aws à celui
+// que lancent ensuite SYSTEM ou root. Sous Windows, seul l'emplacement du MSI compte.
+func SearchDirs() []string {
+	switch runtime.GOOS {
+	case "darwin":
+		return MacSearchDirs
+	case "linux":
+		return []string{"/usr/local/bin", "/usr/bin", "/bin", "/snap/bin"}
+	}
+	return nil
+}
+
+// Find cherche aws à l'emplacement d'installation par défaut, puis dans les dossiers
+// fixes de SearchDirs, jamais dans le PATH ; ailleurs, profile.aws_cli le désigne.
+// Sous Linux, la CLI du paquet snap est écartée : snap-confine exige des droits que
+// le service kura-sync n'a pas (il ne garde que la lecture du disque), elle échoue
+// donc sous le service alors qu'elle marche avec sudo.
 func Find() (string, error) {
-	// L'emplacement d'installation officiel d'abord : un dossier du PATH modifiable par
-	// un utilisateur ne doit pas pouvoir y substituer son propre aws, lancé ensuite par
-	// SYSTEM ou root.
 	if p := DefaultPath(); p != "" {
 		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
 			return p, nil
 		}
 	}
 	snap := ""
-	switch runtime.GOOS {
-	case "darwin":
-		for _, dir := range MacSearchDirs {
-			if p, err := exec.LookPath(filepath.Join(dir, "aws")); err == nil {
-				return p, nil
-			}
+	for _, dir := range SearchDirs() {
+		p, err := exec.LookPath(filepath.Join(dir, "aws"))
+		if err != nil {
+			continue
 		}
-	case "linux":
-		for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
-			if dir == "" {
-				continue
-			}
-			p, err := exec.LookPath(filepath.Join(dir, "aws"))
-			if err != nil {
-				continue
-			}
-			if IsSnap(p) {
-				snap = p
-				continue
-			}
-			return p, nil
+		if IsSnap(p) {
+			snap = p
+			continue
 		}
-	default:
-		if p, err := exec.LookPath("aws"); err == nil {
-			return p, nil
-		}
-	}
-	if p := DefaultPath(); p != "" {
-		if st, err := os.Stat(p); err == nil && st.Mode().IsRegular() {
-			return p, nil
-		}
+		return p, nil
 	}
 	if snap != "" {
 		return "", fmt.Errorf("seule la CLI AWS du paquet snap est présente (%s), inutilisable sous le service : sudo kura-agent install installe la version officielle", snap)
 	}
-	return "", fmt.Errorf("aws introuvable (ni dans le PATH, ni en %s)", orUnknown(DefaultPath()))
+	where := orUnknown(DefaultPath())
+	if dirs := SearchDirs(); len(dirs) > 0 {
+		where += ", " + strings.Join(dirs, ", ")
+	}
+	return "", fmt.Errorf("aws introuvable (cherchée en %s, jamais dans le PATH) : installer la CLI AWS à son emplacement officiel ou renseigner profile.aws_cli", where)
 }
 
 // IsSnap : CLI fournie par un paquet snap (Linux).

@@ -11,9 +11,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/netip"
 	neturl "net/url"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/E-C-G/kura-agent/internal/creds"
@@ -43,15 +46,18 @@ type Options struct {
 	// HideMachine retire du bilan les rubriques machine et disks
 	// (notify.report.include_machine: false).
 	HideMachine bool
-	Client      *http.Client
-	Sleep       func(ctx context.Context, d time.Duration) error
-	Backoff     []time.Duration // attente avant chaque nouvelle tentative ; défaut 5 s puis 15 s
-	Now         func() time.Time
+	// AllowPrivate : la destination peut être une adresse interne (bouclage, réseau
+	// privé, lien local) : notify.report.allow_private, pour un webhook interne voulu.
+	AllowPrivate bool
+	Client       *http.Client
+	Sleep        func(ctx context.Context, d time.Duration) error
+	Backoff      []time.Duration // attente avant chaque nouvelle tentative ; défaut 5 s puis 15 s
+	Now          func() time.Time
 }
 
 func (o *Options) defaults() {
 	if o.Client == nil {
-		o.Client = &http.Client{Timeout: 15 * time.Second}
+		o.Client = &http.Client{Timeout: 15 * time.Second, Transport: publicTransport(o.AllowPrivate)}
 	}
 	if o.Client.CheckRedirect == nil {
 		// Aucune redirection suivie : l'URL de ping (secrète) et le jeton ne partent
@@ -119,8 +125,69 @@ func New(r *config.Report, store creds.Store, o Options) (Reporter, error) {
 	}
 }
 
+// publicTransport : transport HTTP qui ne se connecte qu'à une adresse publique, sauf
+// allowPrivate. L'adresse est contrôlée après la résolution du nom, à la connexion
+// même : un nom public qui se résout en adresse interne est refusé. Derrière un
+// mandataire (HTTPS_PROXY), c'est lui qui se connecte à la destination : la connexion
+// au mandataire n'est pas contrôlée.
+func publicTransport(allowPrivate bool) *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	if allowPrivate {
+		return t
+	}
+	proxy := t.Proxy
+	d := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
+	direct := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second, Control: refusePrivate}
+	viaProxy := func(addr string) bool {
+		if proxy == nil {
+			return false
+		}
+		u, err := proxy(&http.Request{URL: &neturl.URL{Scheme: "https", Host: addr}})
+		return err == nil && u != nil
+	}
+	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if viaProxy(addr) {
+			return d.DialContext(ctx, network, addr)
+		}
+		return direct.DialContext(ctx, network, addr)
+	}
+	return t
+}
+
+// errPrivate : destination du bilan sur une adresse interne.
+var errPrivate = errors.New("adresse interne refusée (bouclage, réseau privé ou lien local) ; poser notify.report.allow_private: true pour un webhook interne voulu")
+
+// refusePrivate : contrôle de net.Dialer, appelé avec l'adresse IP résolue.
+func refusePrivate(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return err
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return err
+	}
+	if internalAddr(ip) {
+		return errPrivate
+	}
+	return nil
+}
+
+// internalAddr : adresse non publique (bouclage, privée, unique locale, lien local,
+// non spécifiée, multidiffusion, partagée CGNAT 100.64.0.0/10).
+func internalAddr(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() ||
+		ip.IsUnspecified() || ip.IsMulticast() || ip.IsInterfaceLocalMulticast() ||
+		cgnat.Contains(ip) || !ip.IsValid()
+}
+
+var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+
 // permanentError : inutile de réessayer (URL inconnue, requête refusée).
 type permanentError struct{ error }
+
+func (p permanentError) Unwrap() error { return p.error }
 
 // send fait une requête POST avec nouvelles tentatives sur les erreurs passagères.
 func send(ctx context.Context, o Options, url string, body []byte, header http.Header) error {
@@ -151,6 +218,9 @@ func post(ctx context.Context, o Options, url string, body []byte, header http.H
 	req.Header.Set("User-Agent", "kura-agent/"+o.Version)
 	resp, err := o.Client.Do(req)
 	if err != nil {
+		if errors.Is(err, errPrivate) {
+			return permanentError{fmt.Errorf("envoi refusé : %w", errPrivate)}
+		}
 		return fmt.Errorf("envoi impossible : %w", redact(err, url))
 	}
 	defer resp.Body.Close()

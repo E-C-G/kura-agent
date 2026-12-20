@@ -932,3 +932,25 @@ func TestOptionWarningsReachReport(t *testing.T) {
 		t.Fatalf("status.json : %+v, %v", saved, err)
 	}
 }
+
+// La source vidée pendant la simulation du garde-fou : la synchronisation réelle ne
+// part pas, rien n'est supprimé dans le bucket.
+func TestSourceEmptiedDuringSimulationIsNotSynced(t *testing.T) {
+	b := newBench(t)
+	b.aws.behave["DATA"] = func(dry bool, n int) (string, int) {
+		if dry {
+			os.RemoveAll(filepath.Join(b.data, "Compta"))
+		}
+		return "", 0
+	}
+	st := b.run(context.Background(), Options{})
+	if b.aws.real("DATA") != 0 {
+		t.Fatal("synchronisation réelle lancée sur une source vidée")
+	}
+	if j := b.job(st, "data"); j.Result != state.ResultGuard || !strings.Contains(j.Message, "pendant la simulation") {
+		t.Fatalf("%+v", j)
+	}
+	if st.ExitCode != ExitGuard {
+		t.Fatalf("code %d", st.ExitCode)
+	}
+}

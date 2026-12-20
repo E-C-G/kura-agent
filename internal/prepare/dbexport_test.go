@@ -399,6 +399,22 @@ func TestMySQLTruncatedExport(t *testing.T) {
 	}
 }
 
+// Un nom de base lu sur le serveur qui ressemble à une option n'est jamais passé à
+// mysqldump : la préparation est en erreur et dit pourquoi.
+func TestMySQLServerNameLikeOptionRefused(t *testing.T) {
+	f := newDBFixture(t, config.EngineMySQL, "mysqldump", "mysql")
+	db := &fakeDB{version: "mysqldump  Ver 8.4.3 for Linux", databases: []string{"site", "--result-file=x"}}
+	ps := f.run(t, db, nil)
+	if ps.Result != state.ResultError || !strings.Contains(ps.Message, "non exportée") {
+		t.Fatalf("%+v", ps)
+	}
+	for _, s := range db.calls("mysqldump") {
+		if slices.Contains(s.Args, "--result-file=x") {
+			t.Fatalf("nom passé à mysqldump : %v", s.Args)
+		}
+	}
+}
+
 func TestMySQLUnescape(t *testing.T) {
 	if got := myUnescape(`a\nb\tc\\d\0`); got != "a\nb\tc\\d\x00" {
 		t.Fatalf("%q", got)

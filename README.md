@@ -30,6 +30,7 @@ Console d'administration associée : [E-C-G/kura-ctl](https://github.com/E-C-G/k
 | 14 | Repérage d'une désactivation (EVO-31) : suspension, reprise, désinstallation, configuration modifiée (avec `config apply`, `install` ou hors de Kura) signalées tout de suite à la destination du bilan, en alerte quand la sauvegarde est coupée ou affaiblie ; message webhook `protection_changed` | **fait** |
 | 15 | Fréquence et filtre par job (EVO-01) : `include`, `every`, `days`, résultat `not_due`, `run --all`, retard par job, schéma 3 du webhook | **fait** |
 | 16 | Certificat de PRA (EVO-22) : clé de signature Ed25519 du poste remise par le paquet `.kura` (secret `ed25519`, paquet « clé de signature seule »), format `kura-pra` v1 (`pkg/pra`), `verify --certificate` et `verify.certificate`, `kura-agent certificate`, RPO et RTO, bilan (lot 1) ; import, PDF et alertes dans la console kura-ctl (lots 2 à 4) | lot 1 **fait** |
+| 17 | Durcissements (EVO-37 à 41) : test de restauration sans « ok » sans fichier relu ni quarantaine lue, certificat signé à la fin du test seulement, contenu non relu signalé ; écritures qui ne suivent jamais un lien dans les dossiers de l'agent ; suspension toujours signalée, affaiblissements complétés, canal de l'icône réservé à l'agent ; noms de bases, adresses internes du bilan, CLI AWS hors PATH, recompte du garde-fou, numéro du certificat, `KURA_DEV` sous root, simulation de l'éditeur, actions épinglées | **fait** |
 
 Commandes disponibles : `run`, `validate`, `status`, `history`, `credentials`, `import`, `install`, `config`,
 `uninstall`, `suspend`, `tray`, `self-update`, `restore`, `verify`, `certificate`, `version`.
@@ -159,10 +160,11 @@ intégrée à l'agent, dont l'empreinte est contrôlée (`FB5D B77F D5C1 18B8 05
 kura-agent) ; puis `aws/install` installe dans `/usr/local/aws-cli`, lien `/usr/local/bin/aws`.
 La CLI du paquet snap (`/snap/bin/aws`) est écartée : `snap-confine` exige des droits que le
 service n'a pas (il ne garde que la lecture du disque), elle échoue sous le service alors qu'elle
-marche avec `sudo`. `install` installe alors la version officielle, qui passe avant dans le PATH.
+marche avec `sudo`. `install` installe alors la version officielle, cherchée avant elle.
 
 `KURA_DEV=1` autorise, pour le développement uniquement, des remplaçants non sûrs (secrets non
-chiffrés, processus lus dans `/proc`). Emplacements prévus : `/var/lib/kura`, `/etc/kura` et
+chiffrés, processus lus dans `/proc`) ; il est ignoré, avec un message, dans une commande
+lancée en root (ou administrateur, SYSTEM). Emplacements prévus : `/var/lib/kura`, `/etc/kura` et
 `/var/log/kura` sous Linux ; `/Library/Application Support/Kura` et `/Library/Logs/Kura` sous
 macOS (`internal/paths`). Les exclusions (`--exclude`) suivent les règles du système : sans casse
 ni sens des barres sous Windows, chemins Unix tels quels ailleurs.
@@ -299,7 +301,7 @@ remet un kit (exécutables, MSI de la CLI AWS, paquet `.kura` avec configuration
 
 ### CLI AWS absente
 
-Si `aws` n'est ni dans le PATH ni dans `C:\Program Files\Amazon\AWSCLIV2` (et que
+Si `aws` n'est pas dans `C:\Program Files\Amazon\AWSCLIV2` (et que
 `profile.aws_cli` est vide ou désigne ce dossier), `install` installe la CLI AWS v2 juste après
 avoir protégé `C:\ProgramData\Kura` :
 
@@ -316,15 +318,17 @@ avoir protégé `C:\ProgramData\Kura` :
 4. `msiexec /i … /qn /norestart`, journal dans `C:\ProgramData\Kura\awscli\awscli-install.log`,
    puis `aws --version`.
 
-Une CLI AWS v1 trouvée dans le PATH est refusée (la désinstaller, ou renseigner `profile.aws_cli`) ;
+Une CLI AWS v1 trouvée est refusée (la désinstaller, ou renseigner `profile.aws_cli`) ;
 une CLI présente qui ne répond pas est signalée, et `validate` tranche. Une CLI v2 antérieure à
 la version minimale (`MinCLIVersion`, 2.32.0) est mise à jour ; un paquet authentiquement signé
 mais plus ancien, posé à côté du paquet `.kura`, est refusé (versions aux failles connues).
 
 Un autre chemin dans `profile.aws_cli` n'est jamais installé automatiquement. L'agent cherche
 d'abord `aws.exe` dans `C:\Program Files\Amazon\AWSCLIV2` (`/usr/local/bin/aws` sous Linux et
-macOS), puis dans le PATH : un dossier du PATH modifiable par un utilisateur ne peut pas lui
-substituer un autre `aws`.
+macOS), puis, sous Linux et macOS seulement, dans des dossiers fixes modifiables par root seul
+(`/usr/local/bin`, `/usr/bin`, `/bin`) ; **jamais dans le PATH**, qu'un utilisateur pourrait
+modifier pour substituer son propre `aws`. Une CLI installée ailleurs se désigne par
+`profile.aws_cli`.
 
 ### Installer depuis un paquet de la console
 
@@ -754,6 +758,11 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
   refuser un bilan rejoué. Jeton, URL et noms de fichiers ne figurent jamais dans le corps.
 - Aucune redirection n'est suivie (le jeton et l'URL de ping ne partent jamais ailleurs) ;
   l'adresse lue dans le coffre doit être en `https://`, comme dans la configuration.
+- Adresses internes refusées : après résolution du nom, le bilan (et tout signal) ne part pas
+  vers une adresse de bouclage, privée (10/8, 172.16/12, 192.168/16, fc00::/7), de lien local
+  (169.254/16, fe80::/10) ou partagée (100.64/10), sans nouvelle tentative. Pour un webhook ou un
+  healthchecks auto-hébergé sur le réseau local, voulu, poser `allow_private: true` sous
+  `notify.report`. Derrière un mandataire (`HTTPS_PROXY`), c'est lui qui joint la destination.
 - 3 essais (puis 5 s, puis 15 s d'attente) ; en cas d'échec, le bilan est gardé dans
   `C:\ProgramData\Kura\pending\` et renvoyé, dans l'ordre, avant le suivant (20 au plus).
 - Côté broker, prévoir aussi un contrôle quotidien « aucun bilan réussi depuis 48 h », que l'agent
@@ -1078,7 +1087,9 @@ Le format est défini dans `pkg/pack`, importé par la console : un seul code fa
    les restaurations jusqu'à correction.
    Pour chaque job avec `delete: true`, **avant chaque tentative** de synchronisation : vérifie la
    source, compte ses fichiers, simule (`--dryrun`) et bloque le job si la source semble vide ou si les
-   suppressions prévues dépassent les seuils. Un job bloqué ne touche pas au bucket.
+   suppressions prévues dépassent les seuils. La source est recomptée juste après la simulation,
+   avant la synchronisation réelle : passée sous `min_source_files` entre-temps, le job est bloqué
+   de même. Un job bloqué ne touche pas au bucket.
    - Tout job avec `delete: true` exige au moins 1 fichier dans sa source, même avec une section
      `guard` partielle.
    - `--force-deletes`, toujours avec un seul `--job`, lève les plafonds de suppressions (`max_deletes`,

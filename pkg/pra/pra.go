@@ -223,8 +223,40 @@ func (p Payload) Validate() error {
 		return fmt.Errorf("résultat %q : seul un test réussi ou partiel donne un certificat", p.Result)
 	case p.IssuedAt.IsZero() || p.Test.StartedAt.IsZero():
 		return errors.New("certificat sans date")
+	case !numberOK(p.Number):
+		return fmt.Errorf("numéro de certificat %q : lettres, chiffres, « . », « _ » et « - » seulement, 128 au plus", p.Number)
+	case !hostOK(p.Host):
+		return errors.New("nom du poste illisible : caractère de contrôle ou séparateur de chemin, ou plus de 253 caractères")
 	}
 	return nil
+}
+
+// numberOK : numéro sûr dans un nom de fichier ou une adresse ([A-Za-z0-9._-], sans
+// commencer par un point). kura-agent le tire du nom du poste réduit (Slug).
+func numberOK(s string) bool {
+	if s == "" || len(s) > 128 || s[0] == '.' {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// hostOK : nom du poste affichable tel quel : ni caractère de contrôle, ni « / » ou
+// « \ », 253 caractères au plus.
+func hostOK(s string) bool {
+	if len(s) > 253 {
+		return false
+	}
+	for _, c := range s {
+		if c < 0x20 || c == 0x7f || c == '/' || c == '\\' || c >= 0x80 && c < 0xa0 {
+			return false
+		}
+	}
+	return true
 }
 
 // Fingerprint : empreinte d'une clé publique, « SHA256: » suivi du SHA-256 de la clé en

@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"testing"
 )
 
 // Feature est une fonction de l'agent qui dépend du système.
@@ -107,8 +108,16 @@ func osName(goos string) string {
 func Supported(f Feature) bool { return implemented[f] }
 
 // DevMode : KURA_DEV=1 autorise, hors Windows, les remplaçants de développement
-// (secrets non chiffrés, processus lus dans /proc). Jamais en production.
-func DevMode() bool { return os.Getenv("KURA_DEV") == "1" }
+// (secrets non chiffrés, processus lus dans /proc). Jamais en production : ignoré
+// dans un processus root, administrateur élevé ou SYSTEM (DevIgnored), sauf dans
+// les tests.
+func DevMode() bool { return devRequested() && (!elevated() || testing.Testing()) }
+
+// DevIgnored : KURA_DEV=1 demandé mais ignoré, le processus ayant les droits
+// d'administration.
+func DevIgnored() bool { return devRequested() && elevated() && !testing.Testing() }
+
+func devRequested() bool { return os.Getenv("KURA_DEV") == "1" }
 
 // Require renvoie l'erreur de la première fonction absente, sauf en mode
 // développement.

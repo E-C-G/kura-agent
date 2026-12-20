@@ -17,6 +17,7 @@ import (
 	"github.com/E-C-G/kura-agent/internal/confedit"
 	"github.com/E-C-G/kura-agent/internal/guard"
 	"github.com/E-C-G/kura-agent/internal/paths"
+	"github.com/E-C-G/kura-agent/internal/prepare"
 	"github.com/E-C-G/kura-agent/internal/state"
 	"github.com/E-C-G/kura-agent/internal/tray"
 	"github.com/E-C-G/kura-agent/pkg/config"
@@ -36,8 +37,20 @@ type simDeps struct {
 
 func realSimDeps() simDeps {
 	return simDeps{
-		resolveAWS: resolveAWS,
-		keysEnv:    awsKeysEnv,
+		// Le chemin vient du texte en cours d'édition, lancé avec les droits de
+		// l'éditeur : comme les outils des préparations, il doit être un fichier que
+		// seuls les administrateurs peuvent modifier.
+		resolveAWS: func(configured string) (string, error) {
+			p, err := resolveAWS(configured)
+			if err != nil {
+				return "", err
+			}
+			if err := prepare.CheckTool(p); err != nil {
+				return "", fmt.Errorf("CLI AWS refusée pour la simulation : %w", err)
+			}
+			return p, nil
+		},
+		keysEnv: awsKeysEnv,
 		runAWS: func(ctx context.Context, aws string, args, env []string, out io.Writer) (int, error) {
 			cmd := exec.CommandContext(ctx, aws, args...)
 			cmd.Env = env

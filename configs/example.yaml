@@ -97,6 +97,7 @@ notify:
   #
   # url accepte aussi credential:<nom> pour ne pas laisser l'URL dans ce fichier.
   #   include_machine: false     # retire du bilan les rubriques machine et disks
+  #   allow_private: true        # destination sur le réseau local (refusée sinon)
   #
   # Espace libre : avertissement dans le bilan (le résultat ne change pas) quand un volume
   # utilisé passe sous les deux seuils. 0 désactive un seuil ; unités MB, GB, TB.

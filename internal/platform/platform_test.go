@@ -40,3 +40,18 @@ func TestLabelsAndNames(t *testing.T) {
 		}
 	}
 }
+
+// KURA_DEV=1 ne vaut jamais pour un processus root, sauf dans les tests.
+func TestDevModeNotWithAdminRights(t *testing.T) {
+	t.Setenv("KURA_DEV", "1")
+	if !DevMode() {
+		t.Fatal("KURA_DEV=1 ignoré dans les tests")
+	}
+	if DevIgnored() {
+		t.Fatal("ignoré dans les tests")
+	}
+	t.Setenv("KURA_DEV", "")
+	if DevMode() || DevIgnored() {
+		t.Fatal("sans KURA_DEV")
+	}
+}

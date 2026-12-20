@@ -97,3 +97,27 @@ func TestOnlyOKOrPartialSigned(t *testing.T) {
 		}
 	}
 }
+
+// Numéro et nom du poste restent sûrs à afficher et à mettre dans un nom de fichier.
+func TestNumberAndHostCharset(t *testing.T) {
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	for _, bad := range []func(*Payload){
+		func(p *Payload) { p.Number = "../../x" },
+		func(p *Payload) { p.Number = "a b" },
+		func(p *Payload) { p.Number = ".cache" },
+		func(p *Payload) { p.Number = "srv\u202e01" },
+		func(p *Payload) { p.Host = "SRV01\nfaux" },
+		func(p *Payload) { p.Host = `C:\x` },
+	} {
+		p := samplePayload()
+		bad(&p)
+		if _, err := Sign(p, priv); err == nil {
+			t.Errorf("accepté : %q / %q", p.Number, p.Host)
+		}
+	}
+	p := samplePayload()
+	p.Host = "srv-01.acme.local"
+	if _, err := Sign(p, priv); err != nil {
+		t.Fatal(err)
+	}
+}
