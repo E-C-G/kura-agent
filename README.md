@@ -1797,7 +1797,14 @@ quarantaine, durée `timeout` atteinte), un job de fichiers dont aucun fichier n
 (`sample_files: 0`), un fichier différent de la source à date égale, un résultat ancien ou dont la
 fraîcheur n'a pu être vérifiée, sans aucun échec. **Échec** : un fichier illisible, une empreinte
 différente, un contrôle de préparation qui échoue, la quarantaine illisible, le bucket injoignable,
-l'espace disque insuffisant.
+l'espace disque insuffisant. Un job ok dont aucun fichier relu n'a pu être contrôlé dans son contenu
+(chiffrés gpg ou age en structure seule, ETag d'une autre forme en taille seule) porte la mention
+« contenu non relu : structure ou taille seule » (`content_unchecked`, repris dans le certificat).
+
+**Ce que le test prouve.** Que le bucket rend, pour l'échantillon, des versions complètes, lisibles
+et conformes à ce qui a été envoyé (ETag, et fichier du poste quand il n'a pas changé). Il ne prouve
+pas l'intégrité face à un bucket contrôlé par un tiers, qui servirait un contenu et un ETag
+assortis, ni le contenu d'un chiffré, que l'agent ne peut pas déchiffrer.
 
 Sur le poste : `verify.json` (dernier test, lu par `kura-agent status` : « Dernier test de
 restauration : ok, 14/12 03:12, 1,8 Go relus en 4 min 10 s »), `verifications.jsonl` (une ligne par
@@ -1882,7 +1889,7 @@ aucun, seulement son bilan.
 
 ```sh
 kura-agent verify --certificate                 # test, puis certificat s'il est réussi ou partiel
-kura-agent certificate --last                   # certificat du dernier test ; produit depuis verify.json s'il manque, sans refaire le test
+kura-agent certificate --last                   # certificat produit à la fin du dernier test, sans refaire le test
 kura-agent certificate --last --json            # le certificat signé, tel quel
 kura-agent certificate --list                   # certificats gardés sur le poste
 kura-agent certificate --public-key             # clé publique (base64) et empreinte, à comparer à la console
@@ -1920,12 +1927,13 @@ ne vont jamais dans le bucket : la console ne les y lirait pas, et un attaquant 
 pourrait les y remplacer ; ils se remettent à la console par import.
 
 **Ce que prouve la signature** : qu'un test a tourné sur une machine qui détient la clé du poste.
-Elle ne protège pas contre un administrateur du poste qui voudrait tricher (binaire modifié lancé
-avec la vraie clé, `verify.json` retouché avant `certificate --last`) ; la version de l'agent et
-l'empreinte de la configuration y figurent pour cela.
+Le certificat n'est signé qu'à la fin du test, par le processus qui l'a mené : `certificate --last`
+ressort celui qui a été gardé et n'en produit jamais après coup depuis `verify.json`. La signature
+ne protège pas contre un administrateur du poste qui voudrait tricher (binaire modifié lancé avec
+la vraie clé) ; la version de l'agent et l'empreinte de la configuration y figurent pour cela.
 
 Codes de sortie de `certificate` : 0 ok · 2 signature invalide ou fichier illisible (`--verify`) ·
-3 aucun certificat possible (aucun test, test en échec ou limité à certains jobs) · 4 refusé
+3 aucun certificat (aucun test, test sans certificat demandé, en échec ou limité à certains jobs) · 4 refusé
 (options, droits) · 7 clé de signature absente ou illisible.
 
 ## Codes de sortie de `run`

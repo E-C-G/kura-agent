@@ -256,7 +256,7 @@ func TestVerifyMultipartETag(t *testing.T) {
 	all.Write(h2[:])
 	b.b.objs[0].etag = `"` + hex.EncodeToString(all.Sum(nil)) + `-2"`
 	res := b.run(t, Options{})
-	if res.Result != ResultOK || res.Jobs[0].ETagOK != 1 || res.Jobs[0].SourceOK != 1 {
+	if res.Result != ResultOK || res.Jobs[0].ETagOK != 1 || res.Jobs[0].SourceOK != 1 || res.Jobs[0].ContentUnchecked {
 		t.Fatalf("%s %+v", res.Result, res.Jobs[0])
 	}
 	b.b.objs[0].data = append([]byte("X"), data[1:]...)
@@ -523,6 +523,9 @@ func TestEncryptedNeverClaimsContent(t *testing.T) {
 	if txt := Text(res, "", 0); !strings.Contains(txt, "structure seule, contenu non relu") {
 		t.Errorf("texte :\n%s", txt)
 	}
+	if !res.Jobs[0].ContentUnchecked || !strings.Contains(res.Jobs[0].Message, "contenu non relu") {
+		t.Errorf("job ok sans mention : %+v", res.Jobs[0])
+	}
 	// Une clé de moins que déclarée : refusé.
 	b.cfg.Prepare[0].Recipients = append(b.cfg.Prepare[0].Recipients, recips[0])
 	if res := b.run(t, Options{}); res.Result != ResultFailed {
@@ -721,5 +724,17 @@ func TestConfigWarningsNoFileSampled(t *testing.T) {
 	b.cfg.Verify.Jobs = []string{"db"}
 	if w := ConfigWarnings(b.cfg, nil, nil); len(w) != 0 {
 		t.Errorf("verify.jobs limité aux préparations : %q", w)
+	}
+}
+
+// ETag d'une autre forme : taille seule (la comparaison à la source passe aussi par
+// l'ETag) ; le job reste ok mais le dit.
+func TestVerifySizeOnlyIsSaid(t *testing.T) {
+	b := newBench(t)
+	b.file(t, "a.bin", "abc")
+	b.b.objs[0].etag = `"0123456789abcdef0123456789abcdef-3"`
+	res := b.run(t, Options{})
+	if res.Result != ResultOK || !res.Jobs[0].ContentUnchecked || res.Jobs[0].ETagUnchecked != 1 {
+		t.Fatalf("taille seule : %s %+v", res.Result, res.Jobs[0])
 	}
 }

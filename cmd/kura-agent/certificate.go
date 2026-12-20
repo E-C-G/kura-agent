@@ -32,8 +32,9 @@ func cmdCertificate(args []string) int {
 func runCertificate(args []string, stdout, stderr io.Writer, d verifyDeps) int {
 	fs := flag.NewFlagSet("certificate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	cfgPath := fs.String("config", paths.ConfigFile(), "fichier de configuration installé")
-	last := fs.Bool("last", false, "certificat du dernier test, produit depuis verify.json s'il n'existe pas encore")
+	// --config : accepté pour les scripts existants ; --last ne relit plus la configuration.
+	fs.String("config", paths.ConfigFile(), "fichier de configuration installé (sans effet)")
+	last := fs.Bool("last", false, "certificat produit à la fin du dernier test")
 	list := fs.Bool("list", false, "certificats gardés sur le poste")
 	pub := fs.Bool("public-key", false, "clé publique du poste et son empreinte")
 	check := fs.String("verify", "", "vérifie la signature d'un certificat (FICHIER)")
@@ -67,7 +68,7 @@ func runCertificate(args []string, stdout, stderr io.Writer, d verifyDeps) int {
 	case *check != "":
 		return certVerify(stdout, stderr, d, *check, *keyText, *asJSON)
 	}
-	return certLast(stdout, stderr, d, *cfgPath, *asJSON)
+	return certLast(stdout, stderr, d, *asJSON)
 }
 
 func certPublicKey(stdout, stderr io.Writer, d verifyDeps, asJSON bool) int {
@@ -173,7 +174,7 @@ func certVerify(stdout, stderr io.Writer, d verifyDeps, file, keyText string, as
 
 // certLast : certificat du dernier test. S'il existe, il est affiché ; sinon il est
 // produit depuis verify.json (test complet réussi ou partiel), sans refaire le test.
-func certLast(stdout, stderr io.Writer, d verifyDeps, cfgPath string, asJSON bool) int {
+func certLast(stdout, stderr io.Writer, d verifyDeps, asJSON bool) int {
 	r, err := verify.ReadLast(d.resultFile)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
@@ -190,27 +191,17 @@ func certLast(stdout, stderr io.Writer, d verifyDeps, cfgPath string, asJSON boo
 		return exitCertNone
 	}
 	if e == nil {
+		// Le certificat n'est signé qu'à la fin du test, par le processus qui l'a mené :
+		// jamais après coup depuis verify.json, qui n'est qu'un compte rendu.
 		switch {
 		case r.Partial:
 			fmt.Fprintf(stderr, "le dernier test (%s) ne portait que sur certains jobs (--job) : pas de certificat\n", r.RunID)
-			return exitCertNone
 		case r.Result != verify.ResultOK && r.Result != verify.ResultPartial:
 			fmt.Fprintf(stderr, "le dernier test (%s) est %s : pas de certificat\n", r.RunID, verify.Label(r.Result))
-			return exitCertNone
+		default:
+			fmt.Fprintf(stderr, "aucun certificat pour le dernier test (%s) : un certificat n'est produit qu'à la fin du test ; lancer kura-agent verify --certificate\n", r.RunID)
 		}
-		cfg, _, err := d.loadConfig(cfgPath)
-		if err != nil {
-			fmt.Fprintln(stderr, err)
-			return exitCertNone
-		}
-		if _, err := issueCertificate(cfg, *r, d); err != nil {
-			fmt.Fprintf(stderr, "certificat de PRA refusé : %v\n", err)
-			return exitCertNoKeyCode
-		}
-		if e, err = store.ForRun(r.RunID); err != nil || e == nil {
-			fmt.Fprintf(stderr, "certificat écrit mais illisible : %v\n", err)
-			return exitCertNone
-		}
+		return exitCertNone
 	}
 	if asJSON {
 		stdout.Write(e.Data)

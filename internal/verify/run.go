@@ -558,6 +558,18 @@ func (t *test) jobResult(jr *JobResult) {
 		partial = true
 		msgs = append(msgs, fmt.Sprintf("aucun fichier relu sur %d (verify.sample_files: 0)", jr.TotalFiles))
 	}
+	// Fichiers relus sans qu'aucun soit contrôlé dans son contenu : le job reste ok, mais
+	// le dit, pour que « ok » ne se lise pas comme une relecture du contenu.
+	structOnly := 0
+	for _, c := range jr.Checks {
+		if c.Result == CheckStructureOnly {
+			structOnly += c.Files
+		}
+	}
+	if jr.Files > 0 && ((jr.ETagOK == 0 && jr.SourceOK == 0) || structOnly >= jr.Files) {
+		jr.ContentUnchecked = true
+		msgs = append(msgs, "contenu non relu : structure ou taille seule")
+	}
 	if jr.TotalFiles == 0 && jr.Quarantined == 0 {
 		if jr.Prepare != "" {
 			failed = true

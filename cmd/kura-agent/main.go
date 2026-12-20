@@ -122,8 +122,8 @@ Commandes :
                console d'administration. Codes : 0 ok · 1 partiel · 2 échec · 3 configuration
                4 refusé · 5 bucket injoignable · 6 annulé · 7 certificat refusé
   certificate  certificats de PRA signés par la clé du poste (credential:pra-signing) :
-               --last : certificat du dernier test (produit depuis verify.json s'il manque,
-               sans refaire le test) ; --list : certificats gardés (24 derniers) ;
+               --last : certificat produit à la fin du dernier test (verify --certificate
+               ou verify.certificate) ; --list : certificats gardés (24 derniers) ;
                --public-key : clé publique et empreinte ; --verify : contrôle d'une
                signature (--key : clé publique donnée, sans droits) ; console
                d'administration. Codes : 0 ok · 2 signature invalide · 3 aucun certificat

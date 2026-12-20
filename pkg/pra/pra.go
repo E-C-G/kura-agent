@@ -181,6 +181,9 @@ type JobCheck struct {
 	Quarantined     int     `json:"quarantined,omitempty"`
 	Checks          []Check `json:"checks,omitempty"`
 	Message         string  `json:"message,omitempty"`
+	// ContentUnchecked : fichiers relus, aucun contrôlé dans son contenu (chiffrés en
+	// structure seule, ou taille seule) ; absent des certificats antérieurs.
+	ContentUnchecked bool `json:"content_unchecked,omitempty"`
 }
 
 // Check : un type de contrôle sur les fichiers d'un job (zip, pg_dump, age…).

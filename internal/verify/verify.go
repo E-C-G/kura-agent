@@ -147,6 +147,9 @@ type JobResult struct {
 	Quarantined int     `json:"quarantined,omitempty"`
 	Prepare     string  `json:"prepare,omitempty"`
 	Checks      []Check `json:"checks,omitempty"`
+	// ContentUnchecked : fichiers relus, mais aucun contrôlé dans son contenu (chiffrés en
+	// structure seule, ou ETag d'une autre forme comparé en taille seule).
+	ContentUnchecked bool `json:"content_unchecked,omitempty"`
 	// NewestVersion : version la plus récente relue (fraîcheur d'un résultat de préparation).
 	NewestVersion *time.Time `json:"newest_version,omitempty"`
 	Message       string     `json:"message,omitempty"`

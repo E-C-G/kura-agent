@@ -153,7 +153,7 @@ func TestVerifyCertificateWithoutKey(t *testing.T) {
 	if list, _ := certStore(d).List(); len(list) != 0 {
 		t.Fatal("certificat écrit sans clé")
 	}
-	if code := runCertificate([]string{"--last", "--config", cfgPath}, &out, &errs, d); code != verify.ExitCertificate {
+	if code := runCertificate([]string{"--last", "--config", cfgPath}, &out, &errs, d); code != exitCertNone {
 		t.Fatalf("--last sans clé : %d", code)
 	}
 	// Options refusées.
@@ -169,28 +169,27 @@ func TestVerifyCertificateWithoutKey(t *testing.T) {
 	}
 }
 
-// Test en échec : aucun certificat. Test sans certificat demandé : certificate --last
-// le produit depuis verify.json.
-func TestCertificateLastFromVerifyJSON(t *testing.T) {
-	d, _, cfgPath, pub, _ := certDeps(t, true)
+// Test sans certificat demandé : certificate --last n'en produit pas après coup, même
+// depuis un verify.json « ok » ; test en échec : aucun certificat.
+func TestCertificateLastNeverSignsAfterwards(t *testing.T) {
+	d, _, cfgPath, _, _ := certDeps(t, true)
 	if code := runVerify([]string{"--config", cfgPath}, io.Discard, io.Discard, d); code != 0 {
 		t.Fatalf("code %d", code)
 	}
+	var out, errs bytes.Buffer
+	if code := runCertificate([]string{"--last", "--json"}, &out, &errs, d); code != exitCertNone || out.Len() != 0 {
+		t.Fatalf("--last : %d %s", code, out.String())
+	}
+	if !strings.Contains(errs.String(), "verify --certificate") {
+		t.Errorf("%s", errs.String())
+	}
 	if list, _ := certStore(d).List(); len(list) != 0 {
-		t.Fatal("certificat sans --certificate")
+		t.Fatal("certificat produit après coup")
 	}
-	var out bytes.Buffer
-	if code := runCertificate([]string{"--last", "--json", "--config", cfgPath}, &out, io.Discard, d); code != 0 {
-		t.Fatalf("--last : %d", code)
-	}
-	if _, err := pra.Verify(out.Bytes(), pub); err != nil {
-		t.Fatal(err)
-	}
-	// Dernier test en échec : refusé.
 	r, _ := verify.ReadLast(d.resultFile)
 	r.Result, r.RunID = verify.ResultFailed, "verify-autre"
 	state.WriteAtomic(d.resultFile, r)
-	if code := runCertificate([]string{"--last", "--config", cfgPath}, io.Discard, io.Discard, d); code != exitCertNone {
+	if code := runCertificate([]string{"--last"}, io.Discard, io.Discard, d); code != exitCertNone {
 		t.Fatalf("test en échec : code %d", code)
 	}
 }
