@@ -29,9 +29,10 @@ Console d'administration associée : [E-C-G/kura-ctl](https://github.com/E-C-G/k
 | 13 | Test de restauration (EVO-04) : `kura-agent verify`, section `verify`, échantillon, tailles et ETag, comparaison à la source, `verify.json`, `verifications.jsonl`, bilan et `verify_finished` (lot 1) ; contrôles des préparations (zip, PostgreSQL, MySQL et MariaDB, SQL Server, Docker, gpg, age) et fraîcheur (lot 2) ; test lancé par `run` quand il est dû, `status`, `history`, fenêtre de détails de l'icône (lot 3) | **fait** |
 | 14 | Repérage d'une désactivation (EVO-31) : suspension, reprise, désinstallation, configuration modifiée (avec `config apply`, `install` ou hors de Kura) signalées tout de suite à la destination du bilan, en alerte quand la sauvegarde est coupée ou affaiblie ; message webhook `protection_changed` | **fait** |
 | 15 | Fréquence et filtre par job (EVO-01) : `include`, `every`, `days`, résultat `not_due`, `run --all`, retard par job, schéma 3 du webhook | **fait** |
+| 16 | Certificat de PRA (EVO-22) : clé de signature Ed25519 du poste remise par le paquet `.kura` (secret `ed25519`, paquet « clé de signature seule »), format `kura-pra` v1 (`pkg/pra`), `verify --certificate` et `verify.certificate`, `kura-agent certificate`, RPO et RTO, bilan (lot 1) ; import, PDF et alertes dans la console kura-ctl (lots 2 à 4) | lot 1 **fait** |
 
 Commandes disponibles : `run`, `validate`, `status`, `history`, `credentials`, `import`, `install`, `config`,
-`uninstall`, `suspend`, `tray`, `self-update`, `restore`, `verify`, `version`.
+`uninstall`, `suspend`, `tray`, `self-update`, `restore`, `verify`, `certificate`, `version`.
 
 ## Systèmes pris en charge
 
@@ -53,6 +54,7 @@ séparées, un fichier par système, et recensées dans `internal/platform` :
 | export SQL Server | `prepare` (`db_export`, `engine: sqlserver`) | oui | non pris en charge (PostgreSQL, MySQL : oui) |
 | volumes Docker | `prepare` (`docker_volume`), `docker` | non pris en charge | Linux : oui (Docker Engine, root) ; macOS : non pris en charge |
 | test de restauration | `verify` | oui | oui ; le contrôle d'une sauvegarde SQL Server (`RESTORE VERIFYONLY`) suit l'export SQL Server, Windows seul |
+| certificat de PRA | `certificate`, `pkg/pra` | oui | oui (clé dans le coffre de chaque système) |
 
 Hors Windows, une commande qui a besoin d'une fonction absente s'arrête tout de suite et dit ce
 qui manque. Sous Linux, toutes les commandes fonctionnent sauf `tray` (avec `sudo` pour le coffre
@@ -1021,6 +1023,12 @@ pas celui de `profile.aws_credentials`, l'import est refusé (`--force` pour pas
 serait rangée sans jamais servir. Le fichier est ensuite supprimé (`--keep` pour le garder). Une fois la sauvegarde
 suivante réussie, confirmer l'installation dans la console, qui désactive alors l'ancienne clé.
 
+La console prépare aussi un paquet « clé de signature seule » (type `signing_key`) : il ne porte
+que la clé Ed25519 qui signe les certificats de PRA (voir plus bas), rangée sous `pra-signing` sans
+toucher à la clé Wasabi ni à la configuration. `import` le range sans test auprès de Wasabi et
+affiche l'empreinte de la clé publique, à comparer à celle de la console. Un paquet d'installation
+complète peut porter la même clé ; `install --package` la range avec les autres secrets.
+
 Le format est défini dans `pkg/pack`, importé par la console : un seul code fait foi des deux côtés.
 
 ## Ce que fait une exécution
@@ -1708,6 +1716,7 @@ kura-agent verify --job compta       # un ou plusieurs jobs seulement (aucun bil
 kura-agent verify --plan             # inventaire et échantillon, sans rien télécharger
 kura-agent verify --json             # résultat en JSON (format de verify.json)
 kura-agent verify --last             # dernier résultat, sans refaire le test
+kura-agent verify --certificate      # test, puis certificat de PRA signé s'il est réussi ou partiel
 ```
 
 Configuration (section facultative, ajoutée au format `version: 1`) :
@@ -1719,6 +1728,7 @@ verify:
   max_bytes: 5GB          # plafond téléchargé par test
   jobs: [compta, data]    # facultatif ; absent : tous les jobs
   timeout: 2h             # défaut 2 h
+  certificate: true       # facultatif : chaque test planifié réussi ou partiel produit un certificat de PRA
   report:                 # facultatif ; absent : notify.report (voir plus bas)
     type: healthchecks
     url: credential:hc-verify   # URL de ping du check du test, rangée dans le coffre
@@ -1768,7 +1778,7 @@ simulation ne lance jamais de test.
 | Chiffré gpg | paquets OpenPGP parcourus jusqu'à la fin : un paquet de chiffrement par clé déclarée, un seul paquet de données chiffrées, complet ; puis `gpg --list-packets` avec le trousseau des clés publiques déclarées (aucune autre clé) |
 | Chiffré age | en-tête age valide, autant de destinataires que déclarés, taille cohérente avec les blocs de 64 Kio |
 
-L'agent ne détient aucune clé privée : un chiffré gpg ou age n'est contrôlé que dans sa structure
+L'agent ne détient aucune clé privée de déchiffrement : un chiffré gpg ou age n'est contrôlé que dans sa structure
 (« structure seule, contenu non relu », compté ok), jamais une relecture du contenu prétendue. Une
 coupure à l'intérieur du dernier bloc d'un chiffré age ne se voit pas sans la clé : la taille et
 l'empreinte comparées au bucket prouvent seulement que la copie est celle envoyée. Fraîcheur : la
@@ -1834,6 +1844,11 @@ nom de fichier : des nombres, des identifiants de jobs et de préparations. `tot
 }
 ```
 
+Avec un certificat de PRA, le message porte aussi `certificate` : numéro, empreinte (`sha256`),
+empreinte de la clé (`key`), nom du fichier et, dans `signed`, le certificat signé entier, pour un
+traitement automatique ; un certificat refusé donne `certificate_error`. `verify.json` et
+`verifications.jsonl` gardent la même rubrique sans `signed`.
+
 Codes de sortie de `verify` :
 
 | Code | Signification |
@@ -1845,8 +1860,65 @@ Codes de sortie de `verify` :
 | 4 | Refusé : sauvegarde ou restauration en cours, droits, espace disque |
 | 5 | Bucket injoignable ou clé refusée |
 | 6 | Annulé |
+| 7 | Test réussi ou partiel, certificat de PRA demandé mais refusé (clé de signature absente ou illisible, écriture impossible) |
 
-Constantes dans `internal/verify` ; le certificat de PRA (EVO-22) ajoutera son code à la suite.
+Constantes dans `internal/verify`.
+
+### Certificat de PRA : `kura-agent certificate`
+
+Un certificat de PRA (EVO-22) prouve à un client, un auditeur ou un assureur qu'une restauration a
+réellement été testée sur le poste, et en donne les résultats mesurés. Il est produit à la fin d'un
+test **complet** réussi ou partiel (pas avec `--job` ni `--plan`) : avec `verify --certificate`, ou
+pour chaque test planifié avec `verify.certificate: true`. Un test en échec ou annulé n'en donne
+aucun, seulement son bilan.
+
+```sh
+kura-agent verify --certificate                 # test, puis certificat s'il est réussi ou partiel
+kura-agent certificate --last                   # certificat du dernier test ; produit depuis verify.json s'il manque, sans refaire le test
+kura-agent certificate --last --json            # le certificat signé, tel quel
+kura-agent certificate --list                   # certificats gardés sur le poste
+kura-agent certificate --public-key             # clé publique (base64) et empreinte, à comparer à la console
+kura-agent certificate --verify FICHIER         # contrôle de la signature avec la clé du poste
+kura-agent certificate --verify FICHIER --key CLÉ   # avec une clé publique donnée, sans droits ni coffre
+```
+
+**Clé de signature.** Une paire Ed25519 par poste, créée par la console et remise par le paquet
+`.kura` (installation complète, ou « clé de signature seule » pour un poste déjà installé,
+`kura-agent import`). La clé privée vit dans le coffre comme les autres secrets, sous le nom
+`pra-signing` (DPAPI, systemd-creds, trousseau) ; elle n'est jamais écrite en clair, ni dans un
+journal, ni dans le certificat. La console ne garde que la clé publique. Sans clé, `verify
+--certificate` fait le test mais refuse le certificat (code 7) et le dit dans le bilan ; `validate`
+avertit quand `verify.certificate` est demandé sans clé dans le coffre.
+
+**Contenu** (`payload`, format `pkg/pra`) : numéro `<poste>-AAAAMMJJ-HHMM`, date d'émission,
+`run_id` du test et son résultat (`ok` ou `partial`) ; poste (nom, système, architecture),
+`profile.name` et bucket ; périmètre (jobs testés avec source et destination, préparations, jobs
+hors de `verify.jobs`) ; **RPO constaté** : âge de la dernière sauvegarde réussie au moment du test,
+plus grand écart entre deux sauvegardes réussies et taux de réussite sur les 30 jours d'avant le
+test, par le calcul de `kura-agent history` (période raccourcie pour un poste récent, rien
+d'inventé sans historique) ; **RTO mesuré** : durée réelle du test, volume et fichiers relus,
+débit, et le temps estimé pour tout restaurer (volume des jobs testés dans le bucket au débit
+mesuré), toujours marqué comme estimation ; vérifications par job et par préparation (comptes,
+contrôles, résultats) ; versions de l'agent, de la CLI AWS et des outils des préparations,
+empreinte SHA-256 de la configuration. Ni chemin ni nom de fichier restauré, ni message d'outil,
+ni secret. Le client n'y figure pas : l'agent ne le connaît pas, la console l'ajoute.
+
+**Format** : `{"format":"kura-pra","v":1,"alg":"ed25519","key":"SHA256:…","payload":"<base64>",
+"sig":"<base64>"}`. La signature porte sur les octets exacts de `payload` ; `key` est l'empreinte de
+la clé publique (SHA-256 en base64, comme `ssh-keygen -l`) ; l'empreinte du certificat est le
+SHA-256 de `payload`. Fichier `pra-<numéro>.kura-pra.json` dans `<données>/certificates/`
+(administrateurs et agent seulement), jamais écrasé ; les 24 derniers sont gardés. Les certificats
+ne vont jamais dans le bucket : la console ne les y lirait pas, et un attaquant sur le poste
+pourrait les y remplacer ; ils se remettent à la console par import.
+
+**Ce que prouve la signature** : qu'un test a tourné sur une machine qui détient la clé du poste.
+Elle ne protège pas contre un administrateur du poste qui voudrait tricher (binaire modifié lancé
+avec la vraie clé, `verify.json` retouché avant `certificate --last`) ; la version de l'agent et
+l'empreinte de la configuration y figurent pour cela.
+
+Codes de sortie de `certificate` : 0 ok · 2 signature invalide ou fichier illisible (`--verify`) ·
+3 aucun certificat possible (aucun test, test en échec ou limité à certains jobs) · 4 refusé
+(options, droits) · 7 clé de signature absente ou illisible.
 
 ## Codes de sortie de `run`
 
@@ -1882,6 +1954,7 @@ C:\ProgramData\Kura\
 ├── verify.json              dernier test de restauration (kura-agent verify, status, icône)
 ├── verifications.jsonl      une ligne par test de restauration (200 derniers)
 ├── verify\                  copies d'un test de restauration le temps du test, effacées à la fin (administrateurs)
+├── certificates\            certificats de PRA signés, pra-<poste>-AAAAMMJJ-HHMM.kura-pra.json (24 derniers, administrateurs)
 ├── locked.json              fichiers verrouillés tolérés (locked_files), suivis jusqu'à leur envoi
 ├── docker-paused.json       conteneurs gelés par la préparation en cours (Linux, docker_volume)
 ├── credentials\             secrets chiffrés (administrateurs seulement)
@@ -1908,7 +1981,8 @@ C:\ProgramData\Kura\
 ```text
 cmd/kura-agent/     ligne de commande (kura-agent.exe, et kura-agentw.exe compilé avec -H=windowsgui)
 pkg/config/         format de configuration (importé par kura-ctl)
-pkg/pack/           paquet .kura chiffré remis par kura-ctl (scellé par kura-ctl, ouvert par import et install)
+pkg/pack/           paquet .kura chiffré remis par kura-ctl (scellé par kura-ctl, ouvert par import et install), clé de signature Ed25519
+pkg/pra/            certificat de PRA kura-pra v1 : contenu, signature Ed25519, vérification (importé par kura-ctl)
 internal/runner/    orchestration d'une exécution, jobs dus ou non (every, days), codes de sortie
 internal/awscli/    commandes aws s3 sync, lecture de leur sortie
 internal/guard/     comptage des sources, seuils du garde-fou
@@ -1934,6 +2008,7 @@ internal/selfupdate/ nouvelles versions : releases GitHub, attestation de releas
 internal/prepare/   préparations : outils vérifiés (droits, version), zone de préparation, archive zip
 internal/restore/   restauration : chemin → clé, versions du bucket (SDK AWS), état à une date, écriture confinée
 internal/verify/    test de restauration : inventaire, échantillon, téléchargement, ETag, source, contrôles des préparations, verify.json
+internal/certificate/ certificat de PRA d'un test : RPO (internal/history), RTO, périmètre, signature, dossier certificates (24 derniers)
 ```
 
 `internal/runner` ne dépend d'aucune interface graphique : ses tests utilisent une fausse CLI AWS

@@ -21,6 +21,7 @@ import (
 
 	"github.com/E-C-G/kura-agent/internal/awscli"
 	"github.com/E-C-G/kura-agent/internal/awsinstall"
+	"github.com/E-C-G/kura-agent/internal/certificate"
 	"github.com/E-C-G/kura-agent/internal/creds"
 	"github.com/E-C-G/kura-agent/internal/execx"
 	"github.com/E-C-G/kura-agent/internal/ipc"
@@ -71,8 +72,10 @@ Usage :
   kura-agent restore  CHEMIN | --all  --list [--at DATE] [--json] [--config FICHIER]
   kura-agent restore  CHEMIN | --all  --to DOSSIER [--at DATE] [--yes] [--json] [--config FICHIER]
   kura-agent restore  CHEMIN | --all  --in-place [--replace] [--at DATE] [--list] [--yes] [--json]
-  kura-agent verify   [--job ID]... [--plan] [--json] [--config FICHIER]
+  kura-agent verify   [--job ID]... [--plan] [--certificate] [--json] [--config FICHIER]
   kura-agent verify   --last [--json]
+  kura-agent certificate --last | --list | --public-key [--json]
+  kura-agent certificate --verify FICHIER [--key CLÉ] [--json]
   kura-agent version
 
 Commandes :
@@ -115,8 +118,16 @@ Commandes :
                empreintes, source, archives, exports et chiffrés (structure seule), puis
                envoie le bilan ; lancé aussi par run quand il est dû (verify.every).
                --plan : échantillon sans téléchargement ; --last : dernier résultat ;
+               --certificate : certificat de PRA signé si le test est réussi ou partiel ;
                console d'administration. Codes : 0 ok · 1 partiel · 2 échec · 3 configuration
-               4 refusé · 5 bucket injoignable · 6 annulé
+               4 refusé · 5 bucket injoignable · 6 annulé · 7 certificat refusé
+  certificate  certificats de PRA signés par la clé du poste (credential:pra-signing) :
+               --last : certificat du dernier test (produit depuis verify.json s'il manque,
+               sans refaire le test) ; --list : certificats gardés (24 derniers) ;
+               --public-key : clé publique et empreinte ; --verify : contrôle d'une
+               signature (--key : clé publique donnée, sans droits) ; console
+               d'administration. Codes : 0 ok · 2 signature invalide · 3 aucun certificat
+               4 refusé · 7 clé de signature absente
   version      affiche la version
 
 Codes de sortie de run : 0 OK · 1 avertissement · 2 erreur · 3 configuration invalide
@@ -161,6 +172,8 @@ func main() {
 		code = cmdRestore(os.Args[2:])
 	case "verify":
 		code = cmdVerify(os.Args[2:])
+	case "certificate":
+		code = cmdCertificate(os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Printf("kura-agent %s (commit %s, compilé le %s)\n", version, commit, date)
 	case "help", "--help", "-h":
@@ -511,6 +524,11 @@ func runValidate(path string, mode validateMode, out io.Writer) int {
 		last, _ := verify.ReadLast(paths.VerifyFile())
 		for _, w := range verify.ConfigWarnings(cfg, st, last) {
 			printf("ATTENTION %s\n", w)
+		}
+		if cfg.VerifySettings().Certificate {
+			if _, err := certificate.LoadKey(vault().Resolve); err != nil {
+				printf("ATTENTION verify.certificate : %v\n", err)
+			}
 		}
 	}
 	for _, c := range checkDockerVolumes(cfg) {

@@ -10,13 +10,17 @@ import (
 	"os"
 	"os/signal"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/E-C-G/kura-agent/internal/awsinstall"
+	"github.com/E-C-G/kura-agent/internal/certificate"
 	"github.com/E-C-G/kura-agent/internal/execx"
+	"github.com/E-C-G/kura-agent/internal/history"
 	"github.com/E-C-G/kura-agent/internal/lock"
 	"github.com/E-C-G/kura-agent/internal/machine"
 	"github.com/E-C-G/kura-agent/internal/paths"
+	"github.com/E-C-G/kura-agent/internal/prepare"
 	"github.com/E-C-G/kura-agent/internal/report"
 	"github.com/E-C-G/kura-agent/internal/selfupdate"
 	"github.com/E-C-G/kura-agent/internal/setup"
@@ -43,6 +47,12 @@ type verifyDeps struct {
 	secret     func(ref string) (string, error)
 	tools      func(cfg *config.Config) map[string]string
 	now        func() time.Time
+	// Certificat de PRA (EVO-22) : dossier, historique pour le RPO, poste.
+	certDir     string
+	historyFile string
+	suspendFile string
+	host        func() string
+	machine     func() *state.Machine
 }
 
 func realVerifyDeps() verifyDeps {
@@ -71,23 +81,39 @@ func realVerifyDeps() verifyDeps {
 			}
 			return b, nil
 		},
-		reporter:   newVerifyReporter,
-		workDir:    paths.VerifyDir(),
-		logsDir:    paths.VerifyLogsDir(),
-		resultFile: paths.VerifyFile(),
-		histFile:   paths.VerificationsFile(),
-		statusFile: paths.StatusFile(),
-		quarantine: func() ([]state.QuarantineEntry, error) { return state.ReadQuarantine(paths.QuarantineFile()) },
-		freeSpace:  selfupdate.FreeSpace,
-		secret:     vault().Resolve,
-		tools:      verifyTools,
-		now:        time.Now,
+		reporter:    newVerifyReporter,
+		workDir:     paths.VerifyDir(),
+		logsDir:     paths.VerifyLogsDir(),
+		resultFile:  paths.VerifyFile(),
+		histFile:    paths.VerificationsFile(),
+		statusFile:  paths.StatusFile(),
+		quarantine:  func() ([]state.QuarantineEntry, error) { return state.ReadQuarantine(paths.QuarantineFile()) },
+		freeSpace:   selfupdate.FreeSpace,
+		secret:      vault().Resolve,
+		tools:       verifyTools,
+		now:         time.Now,
+		certDir:     paths.CertificatesDir(),
+		historyFile: paths.HistoryFile(),
+		suspendFile: paths.SuspendFile(),
+		host:        hostname,
+		machine:     func() *state.Machine { return machine.Collect("") },
 	}
 }
 
-// verifyTools : versions des outils, pour le résultat (EVO-22).
+func hostname() string {
+	h, _ := os.Hostname()
+	return h
+}
+
+// verifyTools : versions des outils (agent, CLI AWS, outils des préparations), pour le
+// résultat et le certificat de PRA (EVO-22).
 func verifyTools(cfg *config.Config) map[string]string {
 	t := map[string]string{"agent": version}
+	for _, c := range checkPrepareTools(cfg) {
+		if c.Err == nil && c.Version != "" {
+			t[strings.TrimPrefix(c.Field, "tools.")] = c.Version
+		}
+	}
 	if aws, err := resolveAWS(cfg.Profile.AWSCLI); err == nil {
 		if line, err := awsinstall.Version(aws); err == nil {
 			if v := machine.ParseAWSVersion(line); v != "" {
@@ -111,6 +137,7 @@ func runVerify(args []string, stdout, stderr io.Writer, d verifyDeps) int {
 	plan := fs.Bool("plan", false, "inventaire et échantillon, sans rien télécharger ni envoyer")
 	asJSON := fs.Bool("json", false, "résultat en JSON (format de verify.json)")
 	last := fs.Bool("last", false, "affiche le dernier résultat, sans refaire le test")
+	cert := fs.Bool("certificate", false, "certificat de PRA signé si le test est réussi ou partiel (EVO-22)")
 	if err := fs.Parse(args); err != nil {
 		return verify.ExitConfig
 	}
@@ -119,11 +146,15 @@ func runVerify(args []string, stdout, stderr io.Writer, d verifyDeps) int {
 		return verify.ExitRefused
 	}
 	if *last {
-		if *plan || len(jobs) > 0 {
-			fmt.Fprintln(stderr, "Refusé : --last s'emploie seul (avec --json au besoin)")
+		if *plan || len(jobs) > 0 || *cert {
+			fmt.Fprintln(stderr, "Refusé : --last s'emploie seul (avec --json au besoin) ; kura-agent certificate --last pour le certificat du dernier test")
 			return verify.ExitRefused
 		}
 		return showLastVerify(stdout, stderr, d.resultFile, *asJSON)
+	}
+	if *cert && (*plan || len(jobs) > 0) {
+		fmt.Fprintln(stderr, "Refusé : --certificate porte sur un test complet, sans --plan ni --job")
+		return verify.ExitRefused
 	}
 	if err := d.checkAdmin(); err != nil {
 		fmt.Fprintf(stderr, "Refusé : %v\n", err)
@@ -153,7 +184,7 @@ func runVerify(args []string, stdout, stderr io.Writer, d verifyDeps) int {
 	if *asJSON {
 		out = io.Discard
 	}
-	res, err := doVerify(ctx, cfg, data, verify.Options{JobIDs: jobs, Plan: *plan}, d, out, stderr)
+	res, err := doVerify(ctx, cfg, data, verify.Options{JobIDs: jobs, Plan: *plan, Certificate: *cert}, d, out, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return verify.ExitConfig
@@ -219,12 +250,55 @@ func doVerify(ctx context.Context, cfg *config.Config, data []byte, opt verify.O
 	if d.tools != nil {
 		deps.Tools = d.tools(cfg)
 	}
+	if opt.Certificate {
+		deps.Certify = func(r verify.Result) (*verify.CertificateRef, error) { return issueCertificate(cfg, r, d) }
+	}
 	res, err := verify.Run(ctx, cfg, opt, deps)
 	var ce verify.ConfigError
 	if errors.As(err, &ce) {
 		return res, ce
 	}
 	return res, err
+}
+
+// issueCertificate signe et garde le certificat de PRA d'un test (EVO-22).
+func issueCertificate(cfg *config.Config, r verify.Result, d verifyDeps) (*verify.CertificateRef, error) {
+	key, err := certificate.LoadKey(d.secret)
+	if err != nil {
+		return nil, err
+	}
+	in := certificateInputs(cfg, r, d)
+	return certStore(d).Issue(certificate.Build(in), key)
+}
+
+// certStore : dossier des certificats, réservé à l'agent et aux administrateurs.
+func certStore(d verifyDeps) certificate.Store {
+	ensure := d.ensureDir
+	if ensure == nil {
+		ensure = prepare.EnsurePrivateDir
+	}
+	return certificate.Store{Dir: d.certDir, EnsureDir: ensure}
+}
+
+// certificateInputs : historique, suspensions et poste, pour le certificat d'un test.
+func certificateInputs(cfg *config.Config, r verify.Result, d verifyDeps) certificate.Inputs {
+	in := certificate.Inputs{Result: r, Config: cfg, IssuedAt: d.now()}
+	if d.host != nil {
+		in.Host = d.host()
+	}
+	if d.machine != nil {
+		in.Machine = d.machine()
+	}
+	if d.historyFile != "" {
+		if runs, _, err := state.ReadHistory(d.historyFile); err == nil {
+			in.Runs = runs
+		}
+	}
+	if d.suspendFile != "" {
+		cur, _ := state.ReadSuspension(d.suspendFile)
+		in.Suspensions = history.SuspensionIntervals(state.ReadSuspensionLog(d.suspendFile), cur, in.Runs)
+	}
+	return in
 }
 
 // showLastVerify : verify --last.
@@ -297,7 +371,7 @@ func verifyAfterRun(ctx context.Context, cfgPath string, cfg *config.Config, st 
 		return false, 0
 	}
 	fmt.Fprintln(out, "\n== test de restauration dû : lancement ==")
-	res, err := doVerify(ctx, cfg, data, verify.Options{Scheduled: true}, d, out, stderr)
+	res, err := doVerify(ctx, cfg, data, verify.Options{Scheduled: true, Certificate: set.Certificate}, d, out, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "test de restauration non lancé :", err)
 		return false, 0

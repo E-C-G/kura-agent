@@ -92,6 +92,9 @@ func VerificationsFile() string { return filepath.Join(DataDir(), "verifications
 // (réservé aux administrateurs, ou au compte de l'agent en 0700).
 func VerifyDir() string { return filepath.Join(DataDir(), "verify") }
 
+// CertificatesDir : certificats de PRA signés (kura-agent certificate, EVO-22).
+func CertificatesDir() string { return filepath.Join(DataDir(), "certificates") }
+
 // VerifyLogsDir : journaux des tests de restauration (un dossier par test).
 func VerifyLogsDir() string { return filepath.Join(current().logs, "verify") }
 
