@@ -41,8 +41,8 @@ type system struct {
 	removeAccount   func(name string) error
 	accountSID      func(name string) (string, error)
 	// validate vérifie le fichier (comme kura-agent validate) et écrit son rapport
-	// dans out ; offline : sans le bucket ni le bilan.
-	validate     func(configFile string, offline bool, out io.Writer) int
+	// dans out.
+	validate     func(configFile string, mode validateMode, out io.Writer) int
 	registerTask func(xml string) error
 	deleteTask   func() error
 	// Windows : tâche \Kura\Restore (restauration depuis l'icône).
@@ -462,7 +462,7 @@ func install(sys system, opt installOptions) int {
 			return fail(exitInstallFailed, "%v", err)
 		}
 		fmt.Fprintln(out, "\nVérification (validate) :")
-		code := sys.validate(candidate, false, out)
+		code := sys.validate(candidate, validateFull, out)
 		cleanup()
 		if code != 0 {
 			name := schedtask.Name

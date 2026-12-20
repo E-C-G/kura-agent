@@ -141,6 +141,8 @@ const (
 	idEdBand
 	idEdLog
 	idEdVersions
+	idEdExclude
+	idEdSimulate
 	idEdStatus
 	idEdApply
 	idEdCancel
@@ -428,6 +430,12 @@ func (e *editor) build() {
 	e.add(idEdBand, "STATIC", "", ssLeft|ssNotify, 0, e.font)
 	e.add(idEdLog, "EDIT", "", esMultiline|esReadOnly|esAutoVScroll|wsVScroll, wsExClientEdge, e.mono)
 	e.add(idEdVersions, "BUTTON", "Versions précédentes…", bsPushButton|wsTabStop, 0, e.font)
+	if e.opt.Failed != nil {
+		e.add(idEdExclude, "BUTTON", "Exclure un fichier en échec…", bsPushButton|wsTabStop, 0, e.font)
+	}
+	if e.opt.Simulate != nil && e.opt.Jobs != nil {
+		e.add(idEdSimulate, "BUTTON", "Simuler…", bsPushButton|wsTabStop, 0, e.font)
+	}
 	e.add(idEdStatus, "STATIC", "", ssLeft|ssEndEllipsis|ssCenterImage, 0, e.font)
 	e.add(idEdApply, "BUTTON", "Appliquer…", bsPushButton|wsTabStop, 0, e.font)
 	e.add(idEdCancel, "BUTTON", "Fermer", bsPushButton|wsTabStop, 0, e.font)
@@ -470,8 +478,18 @@ func (e *editor) layout() {
 	move(idEdBand, m, bandY, W-2*m, bandH)
 	move(idEdLog, m, logY, W-2*m, logH)
 	btnW := e.s(120)
-	move(idEdVersions, m, bottomBtns, e.s(170), e.s(30))
-	move(idEdStatus, m+e.s(180), bottomBtns, W-2*m-e.s(180)-2*btnW-2*m, e.s(30))
+	x := m
+	for _, b := range []struct {
+		id int
+		w  int32
+	}{{idEdVersions, e.s(170)}, {idEdExclude, e.s(210)}, {idEdSimulate, e.s(100)}} {
+		if e.ctl[b.id] == 0 {
+			continue
+		}
+		move(b.id, x, bottomBtns, b.w, e.s(30))
+		x += b.w + m
+	}
+	move(idEdStatus, x+e.s(4), bottomBtns, W-m-2*btnW-m-x-e.s(8), e.s(30))
 	move(idEdApply, W-2*m-2*btnW, bottomBtns, btnW, e.s(30))
 	move(idEdCancel, W-m-btnW, bottomBtns, btnW, e.s(30))
 	e.syncGutter(true)
@@ -488,11 +506,18 @@ func (e *editor) load(data []byte) {
 	e.check()
 }
 
-func (e *editor) setText(s string) {
+func (e *editor) setText(s string) { e.replaceText(s, false) }
+
+// replaceText remplace tout le texte ; keepUndo : l'opération peut être annulée
+// (Ctrl+Z), pour une modification faite par une aide.
+func (e *editor) replaceText(s string, keepUndo bool) {
 	h := e.ctl[idEdText]
 	mask, _, _ := procSendMessageW.Call(h, emSetEventMask, 0, 0)
 	lines, _ := splitText(s)
 	st := setTextEx{Flags: 0, Codepage: 1200} // ST_DEFAULT : vide la pile d'annulation
+	if keepUndo {
+		st.Flags = 1 // ST_KEEPUNDO
+	}
 	procSendMessageW.Call(h, emSetTextEx, uintptr(unsafe.Pointer(&st)), uintptr(unsafe.Pointer(utf16(strings.Join(lines, "\r\n")))))
 	e.monoFormat(h)
 	procSendMessageW.Call(h, emSetEventMask, 0, mask)
@@ -712,6 +737,8 @@ func (e *editor) enable() {
 	}
 	on(idEdApply, !e.busy && len(e.problems) == 0 && e.modified())
 	on(idEdVersions, !e.busy)
+	on(idEdExclude, !e.busy)
+	on(idEdSimulate, !e.busy && len(e.problems) == 0)
 	on(idEdCancel, !e.busy)
 	ro := uintptr(0)
 	if e.busy {
@@ -851,6 +878,10 @@ func (e *editor) handle(hwnd uintptr, m uint32, wParam, lParam uintptr) (uintptr
 			e.apply()
 		case id == idEdVersions:
 			e.versions()
+		case id == idEdExclude:
+			e.excludeFailed()
+		case id == idEdSimulate:
+			e.simulate()
 		case id == idEdCancel || id == 2: // IDCANCEL (Échap)
 			e.close()
 		}
@@ -872,7 +903,7 @@ func (e *editor) handle(hwnd uintptr, m uint32, wParam, lParam uintptr) (uintptr
 		return 0, true
 	case wmGetMinMaxInfo:
 		mi := *(**minMaxInfo)(unsafe.Pointer(&lParam))
-		mi.MinTrackSize = point{e.s(700), e.s(480)}
+		mi.MinTrackSize = point{e.s(900), e.s(480)}
 		return 0, true
 	case wmInvoke:
 		e.drain()
@@ -896,7 +927,7 @@ func (e *editor) handle(hwnd uintptr, m uint32, wParam, lParam uintptr) (uintptr
 
 func (e *editor) close() {
 	if e.busy {
-		e.status("Patientez : application en cours, la fenêtre se fermera ensuite.")
+		e.status("Patientez : opération en cours (application ou simulation).")
 		return
 	}
 	if e.modified() && messageBox(e.hwnd, EditTitle, "Fermer sans appliquer ? Les modifications seront perdues.", mbYesNo|mbIconWarning) != idYes {
@@ -1076,7 +1107,7 @@ func (e *editor) versions() {
 	for i, b := range bs {
 		labels[i] = b.Time.Format("02/01/2006 15:04:05") + "    " + b.Path
 	}
-	i := pickDialog(e.hwnd, "Versions précédentes", "Copies gardées à chaque modification (20 au plus). La version ouverte remplace le texte de l'éditeur ; « Appliquer… » la remettra en place.", labels)
+	i := pickDialog(e.hwnd, "Versions précédentes", "Copies gardées à chaque modification (20 au plus). La version ouverte remplace le texte de l'éditeur ; « Appliquer… » la remettra en place.", labels, "Ouvrir dans l'éditeur")
 	if i < 0 {
 		return
 	}
@@ -1091,6 +1122,97 @@ func (e *editor) versions() {
 	e.setText(string(data))
 	e.check()
 	e.status("Version du " + bs[i].Time.Format("02/01/2006 15:04") + " ouverte : « Appliquer… » pour la remettre en place.")
+}
+
+// --- aides (lot 2) --------------------------------------------------------------
+
+// excludeFailed propose d'exclure un fichier en échec à la dernière sauvegarde : le
+// motif est ajouté au texte (annulable par Ctrl+Z), à appliquer ensuite.
+func (e *editor) excludeFailed() {
+	files, when := e.opt.Failed(e.text())
+	if len(files) == 0 {
+		msg := "Aucun fichier en échec à la dernière sauvegarde."
+		if !when.IsZero() {
+			msg = "Aucun fichier en échec à la sauvegarde du " + when.Local().Format("02/01/2006 15:04") + "."
+		}
+		messageBox(e.hwnd, EditTitle, msg, mbOK|mbIconInfo)
+		return
+	}
+	labels := make([]string, len(files))
+	for i, f := range files {
+		target := f.Pattern
+		if target == "" {
+			target = "(" + f.Problem + ")"
+		}
+		labels[i] = f.Job + "   " + f.Path + "   →   " + target
+	}
+	header := "Fichiers en échec ou ignorés (verrouillés, illisibles) à la dernière sauvegarde"
+	if !when.IsZero() {
+		header += " (" + when.Local().Format("02/01/2006 15:04") + ")"
+	}
+	header += ". Le motif choisi est ajouté aux exclusions de son job ; « Appliquer… » l'installera."
+	i := pickDialog(e.hwnd, "Exclure un fichier en échec", header, labels, "Ajouter l'exclusion")
+	if i < 0 {
+		return
+	}
+	f := files[i]
+	if f.Pattern == "" {
+		messageBox(e.hwnd, EditTitle, "Pas de motif possible pour ce fichier : "+f.Problem, mbOK|mbIconWarning)
+		return
+	}
+	res, err := confedit.AddExclude(e.text(), f.Job, f.Pattern)
+	if errors.Is(err, confedit.ErrAlreadyExcluded) {
+		messageBox(e.hwnd, EditTitle, "« "+f.Pattern+" » est déjà dans les exclusions de "+f.Job+".", mbOK|mbIconInfo)
+		return
+	}
+	if err != nil {
+		messageBox(e.hwnd, EditTitle, "Exclusion non ajoutée : "+err.Error()+"\n\nL'ajouter à la main dans exclude du job "+f.Job+" : - \""+f.Pattern+"\"", mbOK|mbIconWarning)
+		return
+	}
+	if len(res.Shared) > 0 && messageBox(e.hwnd, EditTitle, "Le motif va dans la liste &"+res.Anchor+", reprise aussi par : "+strings.Join(res.Shared, ", ")+
+		".\n\nCe fichier sera donc exclu de ces jobs aussi. Continuer ?", mbYesNo|mbIconWarning) != idYes {
+		return
+	}
+	e.replaceText(string(res.Text), true)
+	e.check()
+	e.gotoPos(res.Line, 1)
+	e.status(fmt.Sprintf("Exclusion ajoutée ligne %d (Ctrl+Z pour la retirer) ; « Appliquer… » pour l'installer.", res.Line))
+}
+
+// simulate simule un job choisi avec le texte en cours (rien n'est écrit).
+func (e *editor) simulate() {
+	e.check()
+	if len(e.problems) > 0 {
+		e.gotoPos(e.problems[0].Line, e.problems[0].Column)
+		return
+	}
+	text := e.text()
+	jobs := e.opt.Jobs(text)
+	if len(jobs) == 0 {
+		return
+	}
+	i := pickDialog(e.hwnd, "Simuler un job", "aws s3 sync --dryrun avec le texte en cours d'édition : envois et suppressions prévus, sans rien copier ni supprimer, sans toucher à l'état de l'icône. Peut durer plusieurs minutes (liste du bucket).", jobs, "Simuler")
+	if i < 0 {
+		return
+	}
+	job := jobs[i]
+	e.busy = true
+	e.enable()
+	e.setLog("")
+	e.status("Simulation de " + job + " en cours…")
+	go func() {
+		summary, err := e.opt.Simulate(text, job, logWriter{e})
+		e.invoke(func() {
+			e.busy = false
+			e.enable()
+			if err != nil {
+				e.status("")
+				messageBox(e.hwnd, EditTitle, "Simulation impossible :\n\n"+err.Error(), mbOK|mbIconWarning)
+				return
+			}
+			e.status(summary)
+		})
+	}()
 }
 
 // --- boîtes modales -----------------------------------------------------------------
@@ -1373,7 +1495,7 @@ func askSecretDialog(owner uintptr, prompt, _ string, aws bool) secretAnswer {
 }
 
 // pickDialog : choix d'un élément dans une liste ; -1 si fermé.
-func pickDialog(owner uintptr, title, header string, items []string) int {
+func pickDialog(owner uintptr, title, header string, items []string, okLabel string) int {
 	d, err := newDialog(owner, title, 640, 420)
 	if err != nil {
 		return -1
@@ -1398,7 +1520,7 @@ func pickDialog(owner uintptr, title, header string, items []string) int {
 			sel = int(int32(i))
 		}
 	}
-	d.buttons([]dlgButton{{resOK, "Ouvrir dans l'éditeur"}, {resBack, "Fermer"}}, 640, 380)
+	d.buttons([]dlgButton{{resOK, okLabel}, {resBack, "Fermer"}}, 640, 380)
 	d.runModal(owner, list)
 	return sel
 }
