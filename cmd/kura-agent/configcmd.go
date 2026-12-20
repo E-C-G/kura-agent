@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -304,8 +303,15 @@ func applyConfig(sys system, req applyRequest) (applyResult, error) {
 	if err := sys.auditConfig(auditEntry(sys, req, res, diff)); err != nil {
 		res.Warnings = append(res.Warnings, "trace non écrite : "+err.Error())
 	}
-	if err := sys.reportConfig(cfg, changeSummary(req, res)); err != nil {
-		res.Warnings = append(res.Warnings, "bilan non envoyé : "+err.Error())
+	if err := writeKnownConfig(knownConfigFile(sys), req.Text); err != nil {
+		res.Warnings = append(res.Warnings, "copie de référence non écrite : "+err.Error())
+	}
+	// Signal (EVO-31) : alerte si la modification affaiblit la protection, trace sinon.
+	ev := report.ProtectionEvent{Change: report.ChangeConfig, By: req.By, At: sys.now(), Summary: changeSummary(req, res)}
+	for _, d := range configEvents(old, cfg, ev) {
+		if err := sys.reportConfig(d.cfg, d.ev); err != nil {
+			res.Warnings = append(res.Warnings, "bilan non envoyé : "+err.Error())
+		}
 	}
 	return res, nil
 }
@@ -448,16 +454,8 @@ func appendAudit(dir string) func(string) error {
 	}
 }
 
-// reportConfigChange envoie la ligne de trace au bilan de la nouvelle configuration
-// (healthchecks : signal /log, sans changer l'état du check).
-func reportConfigChange(cfg *config.Config, summary string) error {
-	if cfg.Notify.Report == nil {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	return report.ConfigChanged(ctx, cfg.Notify.Report, vault(), reportOptions(cfg), summary)
-}
+// knownConfigFile : copie de référence de la configuration installée (EVO-31).
+func knownConfigFile(sys system) string { return filepath.Join(sys.dataDir, "config.known.yaml") }
 
 // checkConfigText : vérification continue de l'éditeur, sans rien écrire : lecture,
 // champs (avec le système : comptes, dossiers), secrets en clair.
