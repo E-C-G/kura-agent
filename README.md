@@ -471,7 +471,8 @@ l'éditeur lit lui-même la configuration installée et n'a aucune boîte de fic
   (`&dev_exclude`) et reprise par d'autres jobs (`*dev_exclude`), l'éditeur les nomme d'abord ;
 - **Simuler…** lance `aws s3 sync --dryrun` sur le job choisi avec le texte en cours : envois et
   suppressions prévus, sans rien copier ni supprimer, sans toucher à l'état affiché par l'icône
-  (impossible pour un job qui envoie une préparation) ;
+  (impossible pour un job qui envoie une préparation). Comme pour une sauvegarde, une source qui
+  est un lien est refusée et les liens ou jonctions de la source sont exclus ;
 - avant d'appliquer, une liste ancrée modifiée et reprise par plusieurs jobs est signalée ;
 - un seul éditeur à la fois ; la fermeture de la session n'écrit rien.
 

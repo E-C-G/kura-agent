@@ -157,3 +157,35 @@ func TestConfigJobs(t *testing.T) {
 		t.Error("texte illisible")
 	}
 }
+
+// Comme run : un lien de la source est exclu de la simulation, et une source qui est
+// elle-même un lien est refusée avant aws.
+func TestSimulateJobExcludesLinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("liens symboliques : droits d'administrateur sous Windows")
+	}
+	text, src, staging := simConfig(t)
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(src, "secrets")); err != nil {
+		t.Fatal(err)
+	}
+	var args []string
+	var out strings.Builder
+	if _, err := simulateJob(fakeSim(staging, "", 0, &args), []byte(text), "dev-d", &out); err != nil {
+		t.Fatal(err)
+	}
+	a := strings.Join(args, " ")
+	if !strings.Contains(a, "--exclude secrets/*") || !strings.Contains(out.String(), "non suivi(s), exclu(s) : secrets") {
+		t.Errorf("lien non exclu : %s\n%s", a, out.String())
+	}
+
+	linked := filepath.Join(t.TempDir(), "dev")
+	if err := os.Symlink(src, linked); err != nil {
+		t.Fatal(err)
+	}
+	args = nil
+	text2 := strings.ReplaceAll(text, fmt.Sprintf("%q", src), fmt.Sprintf("%q", linked))
+	if _, err := simulateJob(fakeSim(staging, "", 0, &args), []byte(text2), "dev-d", io.Discard); err == nil || args != nil {
+		t.Errorf("source en lien acceptée : %v, %v", err, args)
+	}
+}

@@ -15,6 +15,7 @@ import (
 
 	"github.com/E-C-G/kura-agent/internal/awscli"
 	"github.com/E-C-G/kura-agent/internal/confedit"
+	"github.com/E-C-G/kura-agent/internal/guard"
 	"github.com/E-C-G/kura-agent/internal/paths"
 	"github.com/E-C-G/kura-agent/internal/state"
 	"github.com/E-C-G/kura-agent/internal/tray"
@@ -83,6 +84,25 @@ func simulateJob(d simDeps, text []byte, jobID string, out io.Writer) (string, e
 	if fi, err := os.Stat(job.Source); err != nil || !fi.IsDir() {
 		return "", fmt.Errorf("source %s introuvable (disque absent ?)", job.Source)
 	}
+	// Même parcours que run (preflight) : source refusée si c'est un lien, liens et
+	// jonctions de la source exclus, sans quoi la simulation montrerait des fichiers que
+	// la sauvegarde n'enverra jamais (aws suit les jonctions sous Windows).
+	if err := guard.CheckSourceNotLink(job.Source); err != nil {
+		return "", err
+	}
+	census, err := guard.Scan(job.Source, job.Exclude)
+	if err != nil {
+		return "", err
+	}
+	j := *job
+	if len(census.Links) > 0 {
+		excl := append([]string(nil), j.Exclude...)
+		for _, l := range census.Links {
+			excl = append(excl, guard.ExcludePattern(l)...)
+		}
+		j.Exclude = excl
+	}
+	job = &j
 	aws, err := d.resolveAWS(cfg.Profile.AWSCLI)
 	if err != nil {
 		return "", err
@@ -99,6 +119,9 @@ func simulateJob(d simDeps, text []byte, jobID string, out io.Writer) (string, e
 	counter := awscli.NewCounter(lines)
 	counter.Excluded = awscli.ExcludeMatcher(job.Source, job.Exclude)
 	fmt.Fprintf(out, "Simulation de %s (%s → s3://%s/%s)…\n", job.ID, job.Source, cfg.Profile.Bucket, job.Destination)
+	if len(census.Links) > 0 {
+		fmt.Fprintf(out, "%d lien(s) ou jonction(s) non suivi(s), exclu(s) : %s\n", len(census.Links), strings.Join(census.Links, ", "))
+	}
 	start := time.Now()
 	code, err := d.runAWS(ctx, aws, awscli.SyncArgs(cfg.Profile, *job, true), env, counter)
 	counts := counter.Counts()
