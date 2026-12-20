@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/md5"
 	"encoding/hex"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -145,5 +146,19 @@ func TestVerifyAfterRun(t *testing.T) {
 	d.now = func() time.Time { return time.Date(2027, 2, 1, 2, 0, 0, 0, time.UTC) }
 	if ran, _ := verifyAfterRun(context.Background(), cfgPath, cfg, &state.Status{}, io.Discard, io.Discard, d); ran {
 		t.Error("lancé avec every: off")
+	}
+}
+
+// Quarantaine illisible : verify refuse (code 3) sans rien lire du bucket, comme restore,
+// et le bilan part en échec.
+func TestVerifyRefusesUnreadableQuarantine(t *testing.T) {
+	d, b, rep, cfgPath := testVerifyDeps(t, verifyYAML)
+	d.quarantine = func() ([]state.QuarantineEntry, error) { return nil, errors.New("JSON invalide") }
+	var out, errs bytes.Buffer
+	if code := runVerify([]string{"--config", cfgPath}, &out, &errs, d); code != verify.ExitConfig {
+		t.Fatalf("code %d : %s %s", code, out.String(), errs.String())
+	}
+	if b.gets != 0 || rep.finished != 1 {
+		t.Errorf("%d lecture(s), %d bilan(s)", b.gets, rep.finished)
 	}
 }

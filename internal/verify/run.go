@@ -364,6 +364,13 @@ func (t *test) freshness() {
 		}
 		n := newest
 		jr.NewestVersion = &n
+		if t.d.StatusErr != nil {
+			msg := "fraîcheur non vérifiée : état de la sauvegarde illisible"
+			jr.Message = joinMsg(jr.Message, msg)
+			t.res.Warnings = append(t.res.Warnings, "job "+j.ID+" : "+msg)
+			jr.stale = true
+			continue
+		}
 		if t.d.Status == nil {
 			continue
 		}
@@ -381,6 +388,9 @@ func (t *test) freshness() {
 func joinMsg(a, b string) string {
 	if a == "" {
 		return b
+	}
+	if b == "" {
+		return a
 	}
 	return a + " ; " + b
 }
@@ -541,6 +551,24 @@ func (t *test) jobResult(jr *JobResult) {
 	}
 	if jr.stale {
 		partial = true
+	}
+	// Job de fichiers dont l'échantillon ne retient rien (sample_files: 0) : rien n'a été
+	// relu, il ne peut pas être « ok ».
+	if jr.Prepare == "" && jr.TotalFiles > 0 && jr.Sampled == 0 {
+		partial = true
+		msgs = append(msgs, fmt.Sprintf("aucun fichier relu sur %d (verify.sample_files: 0)", jr.TotalFiles))
+	}
+	// Fichiers relus sans qu'aucun soit contrôlé dans son contenu : le job reste ok, mais
+	// le dit, pour que « ok » ne se lise pas comme une relecture du contenu.
+	structOnly := 0
+	for _, c := range jr.Checks {
+		if c.Result == CheckStructureOnly {
+			structOnly += c.Files
+		}
+	}
+	if jr.Files > 0 && ((jr.ETagOK == 0 && jr.SourceOK == 0) || structOnly >= jr.Files) {
+		jr.ContentUnchecked = true
+		msgs = append(msgs, "contenu non relu : structure ou taille seule")
 	}
 	if jr.TotalFiles == 0 && jr.Quarantined == 0 {
 		if jr.Prepare != "" {

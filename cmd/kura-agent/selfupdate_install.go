@@ -1,6 +1,8 @@
 package main
 
 import (
+	"github.com/E-C-G/kura-agent/internal/safefile"
+
 	"context"
 	"errors"
 	"fmt"
@@ -241,11 +243,7 @@ type updateOptions struct {
 
 // logTo duplique la sortie dans update-<date>.log.
 func (u *updater) logTo() (io.Writer, func()) {
-	if err := os.MkdirAll(u.logsDir, 0o755); err != nil {
-		return u.out, func() {}
-	}
-	f, err := os.OpenFile(filepath.Join(u.logsDir, "update-"+u.now().Format("20060102-150405")+".log"),
-		os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := safefile.OpenAppend(filepath.Join(u.logsDir, "update-"+u.now().Format("20060102-150405")+".log"), 0o644)
 	if err != nil {
 		return u.out, func() {}
 	}

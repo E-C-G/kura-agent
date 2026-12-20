@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 )
 
@@ -194,34 +193,9 @@ func WriteAtomic(path string, v any) error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(dir, ".status-*.tmp")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name()) // sans effet après le renommage
-	if _, err := tmp.Write(append(data, '\n')); err != nil {
-		tmp.Close()
-		return err
-	}
-	// Lisible par tous (CreateTemp crée en 0600) : l'icône et kura-agent status
-	// tournent sous le compte de l'utilisateur ; aucun secret ici. Sous Windows,
-	// seuls les droits du dossier comptent.
-	if err := tmp.Chmod(0o644); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return rename(tmp.Name(), path)
+	// Lisible par tous : l'icône et kura-agent status tournent sous le compte de
+	// l'utilisateur ; aucun secret ici. Sous Windows, seuls les droits du dossier comptent.
+	return writeFile(path, append(data, '\n'), 0o644)
 }
 
 // Read lit status.json ; un fichier absent renvoie (nil, nil).

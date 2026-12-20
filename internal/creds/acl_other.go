@@ -2,6 +2,7 @@
 
 package creds
 
-import "os"
+import "github.com/E-C-G/kura-agent/internal/secdir"
 
-func secureDir(dir string) error { return os.Chmod(dir, 0o700) }
+// secureDir : dossier du coffre, jamais un lien ni le dossier d'un autre compte, en 0700.
+func secureDir(dir string) error { return secdir.CheckOwnDir(dir) }

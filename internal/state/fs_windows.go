@@ -6,10 +6,37 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"golang.org/x/sys/windows"
 )
+
+// writeFile : temporaire dans le même dossier, synchronisé, puis renommé (avec reprise
+// quand l'icône lit le fichier au même moment).
+func writeFile(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".state-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name()) // sans effet après le renommage
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return rename(tmp.Name(), path)
+}
 
 // rename remplace dst par src en réessayant quelques fois : sous Windows, le
 // remplacement échoue tant qu'un lecteur (icône, antivirus, indexeur) tient dst

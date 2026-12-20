@@ -199,6 +199,11 @@ func (e *myEngine) export(ctx context.Context, name, path string) (int64, error)
 			return 0, err
 		}
 	}
+	// Nom pris sur le serveur (toutes les bases) ou dans la configuration : jamais un
+	// nom que mysqldump lirait comme une option.
+	if !optionSafe(name) {
+		return 0, fmt.Errorf("base %q non exportée : un nom vide, commençant par « - » ou avec des caractères de contrôle n'est pas passé à %s", name, filepath.Base(e.dump))
+	}
 	if e.nonTx[name] {
 		e.log.Warn("tables non transactionnelles (MyISAM, Aria…) : leur export n'est pas figé si elles changent pendant l'export", "base", name)
 	}
@@ -250,3 +255,17 @@ func (e *myEngine) export(ctx context.Context, name, path string) (int64, error)
 }
 
 func (e *myEngine) after(context.Context, string) string { return "" }
+
+// optionSafe : nom passé en argument à un outil : non vide, sans tiret initial (pris
+// pour une option) ni caractère de contrôle.
+func optionSafe(s string) bool {
+	if s == "" || strings.HasPrefix(s, "-") {
+		return false
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
+}

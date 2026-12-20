@@ -101,7 +101,8 @@ Commandes :
   uninstall    retire la tâche, le compte et l'exécutable ; --purge efface aussi les données ;
                signalé en alerte à la destination du bilan
   suspend      suspend la planification (ex. 1h, tomorrow = demain 08:00) ; off pour reprendre ;
-               signalé à la destination du bilan (alerte si une exécution planifiée est sautée)
+               signalé à la destination du bilan (alerte si une exécution planifiée est sautée,
+               puis à chaque passage sauté) ; refusée sans destination connue, sauf --force
   tray         icône de la barre de notification (kura-agentw.exe, lancée à l'ouverture de session)
   self-update  installe la dernière version publiée sur GitHub, attestation de release
                vérifiée, en gardant la précédente (--rollback la remet) ; console
@@ -122,8 +123,8 @@ Commandes :
                console d'administration. Codes : 0 ok · 1 partiel · 2 échec · 3 configuration
                4 refusé · 5 bucket injoignable · 6 annulé · 7 certificat refusé
   certificate  certificats de PRA signés par la clé du poste (credential:pra-signing) :
-               --last : certificat du dernier test (produit depuis verify.json s'il manque,
-               sans refaire le test) ; --list : certificats gardés (24 derniers) ;
+               --last : certificat produit à la fin du dernier test (verify --certificate
+               ou verify.certificate) ; --list : certificats gardés (24 derniers) ;
                --public-key : clé publique et empreinte ; --verify : contrôle d'une
                signature (--key : clé publique donnée, sans droits) ; console
                d'administration. Codes : 0 ok · 2 signature invalide · 3 aucun certificat
@@ -138,6 +139,9 @@ func main() {
 	if len(os.Args) < 2 {
 		fmt.Fprint(os.Stderr, usage)
 		os.Exit(2)
+	}
+	if platform.DevIgnored() {
+		fmt.Fprintln(os.Stderr, "KURA_DEV=1 ignoré : jamais avec les droits d'administration (root, administrateur ou SYSTEM)")
 	}
 	if _, ok := commandNeeds[os.Args[1]]; ok && !checkPlatform(os.Args[1], os.Stderr) {
 		os.Exit(unsupportedCode(os.Args[1]))
@@ -217,8 +221,12 @@ func cmdRun(args []string) int {
 	}
 	if *scheduled {
 		if sp, err := state.ReadSuspension(paths.SuspendFile()); err == nil && sp.Active(time.Now()) {
-			fmt.Printf("planification suspendue jusqu'au %s : rien à faire\n", sp.Until.Local().Format("02/01/2006 15:04"))
-			return runner.ExitOK
+			skip, msg, err := scheduledSuspension(sp, state.Posted(paths.SuspendFile(), sp), signalConfig(), time.Now(), signalProtection)
+			fmt.Println(msg)
+			warnSignal(err)
+			if skip {
+				return runner.ExitOK
+			}
 		}
 	}
 	if *catchUp {
@@ -414,11 +422,10 @@ func resolveAWS(configured string) (string, error) {
 		}
 		return configured, nil
 	}
-	// Aussi à l'emplacement par défaut du MSI : juste après une installation par
-	// kura-agent install, le PATH des processus déjà lancés n'en sait encore rien.
+	// Emplacement officiel puis dossiers fixes d'administrateurs, jamais le PATH.
 	p, err := awsinstall.Find()
 	if err != nil {
-		return "", errors.New("aws introuvable dans le PATH : installer AWS CLI v2 (ou relancer kura-agent install) ou renseigner profile.aws_cli")
+		return "", fmt.Errorf("%w (ou relancer kura-agent install)", err)
 	}
 	return p, nil
 }
@@ -611,7 +618,8 @@ func reportOptions(cfg *config.Config) report.Options {
 	host, _ := os.Hostname()
 	return report.Options{Version: version, Host: host, Profile: cfg.Profile.Name,
 		Bucket: cfg.Profile.Bucket, PendingDir: paths.PendingDir(),
-		HideMachine: !cfg.Notify.Report.MachineIncluded()}
+		HideMachine:  !cfg.Notify.Report.MachineIncluded(),
+		AllowPrivate: cfg.Notify.Report != nil && cfg.Notify.Report.AllowPrivate}
 }
 
 func cmdCredentials(args []string) int {

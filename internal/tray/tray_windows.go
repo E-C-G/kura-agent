@@ -718,6 +718,21 @@ func (a *app) onRunMsg(p *ipc.Peer, m ipc.Msg, privileged func() bool) {
 			return
 		}
 		a.invoke(a.restart)
+	case ipc.TypePromptClose, ipc.TypeClose, ipc.TypeStart:
+		// Préavis, fermeture et relance d'une application : seul run, lancé par la
+		// tâche planifiée (SYSTEM) ou par un administrateur, peut les demander.
+		if !privileged() {
+			a.log.Warn("demande sur les applications par un processus non administrateur : ignorée", "type", m.Type)
+			return
+		}
+		a.handleApps(p, m)
+	}
+}
+
+// handleApps traite le préavis, la fermeture et la relance d'une application,
+// demandés par un processus déjà reconnu administrateur.
+func (a *app) handleApps(p *ipc.Peer, m ipc.Msg) {
+	switch m.Type {
 	case ipc.TypePromptClose:
 		go func() {
 			choice := a.prompt(p, m)

@@ -256,7 +256,7 @@ func TestVerifyMultipartETag(t *testing.T) {
 	all.Write(h2[:])
 	b.b.objs[0].etag = `"` + hex.EncodeToString(all.Sum(nil)) + `-2"`
 	res := b.run(t, Options{})
-	if res.Result != ResultOK || res.Jobs[0].ETagOK != 1 || res.Jobs[0].SourceOK != 1 {
+	if res.Result != ResultOK || res.Jobs[0].ETagOK != 1 || res.Jobs[0].SourceOK != 1 || res.Jobs[0].ContentUnchecked {
 		t.Fatalf("%s %+v", res.Result, res.Jobs[0])
 	}
 	b.b.objs[0].data = append([]byte("X"), data[1:]...)
@@ -523,6 +523,9 @@ func TestEncryptedNeverClaimsContent(t *testing.T) {
 	if txt := Text(res, "", 0); !strings.Contains(txt, "structure seule, contenu non relu") {
 		t.Errorf("texte :\n%s", txt)
 	}
+	if !res.Jobs[0].ContentUnchecked || !strings.Contains(res.Jobs[0].Message, "contenu non relu") {
+		t.Errorf("job ok sans mention : %+v", res.Jobs[0])
+	}
 	// Une clé de moins que déclarée : refusé.
 	b.cfg.Prepare[0].Recipients = append(b.cfg.Prepare[0].Recipients, recips[0])
 	if res := b.run(t, Options{}); res.Result != ResultFailed {
@@ -632,5 +635,106 @@ func TestCheckAgeSizes(t *testing.T) {
 				t.Errorf("%d octets coupé à %d : accepté", n, cut)
 			}
 		}
+	}
+}
+
+// sample_files: 0 : un job de fichiers dont rien n'est relu n'est jamais « ok » ; un
+// job de préparation, relu en entier, l'est.
+func TestVerifyNoFileReadIsNotOK(t *testing.T) {
+	b := newBench(t)
+	for i := range 3 {
+		b.file(t, fmt.Sprintf("f%d.txt", i), "a")
+	}
+	b.cfg.Verify.SampleFiles = new(int)
+	res := b.run(t, Options{})
+	j := res.Jobs[0]
+	if res.Result != ResultPartial || res.ExitCode != ExitPartial || j.Result != ResultPartial || j.Sampled != 0 {
+		t.Fatalf("%s (%d) %+v", res.Result, res.ExitCode, j)
+	}
+	if j.Message != "aucun fichier relu sur 3 (verify.sample_files: 0)" {
+		t.Errorf("message : %q", j.Message)
+	}
+	if b.b.gets != 0 {
+		t.Errorf("%d lecture(s)", b.b.gets)
+	}
+
+	p := newBench(t)
+	p.cfg.Jobs = nil
+	p.prepareJob("j", config.Prepare{ID: "m", Type: config.PrepareDBExport, Engine: config.EngineMySQL})
+	p.b.put("srv01/j/a.sql.gz", gz([]byte("-- Dump completed\n")), t0)
+	p.cfg.Verify.SampleFiles = new(int)
+	if res := p.run(t, Options{}); res.Result != ResultOK || res.Jobs[0].Files != 1 {
+		t.Fatalf("préparation : %s %+v", res.Result, res.Jobs[0])
+	}
+}
+
+// Quarantaine illisible : refusé avant toute lecture du bucket, comme restore ; le bilan
+// part quand même, en échec.
+func TestVerifyUnreadableQuarantineRefused(t *testing.T) {
+	b := newBench(t)
+	b.file(t, "a.txt", "a")
+	d := b.deps()
+	d.QuarantineErr = fmt.Errorf("quarantine.json illisible")
+	var certified bool
+	d.Certify = func(Result) (*CertificateRef, error) { certified = true; return &CertificateRef{}, nil }
+	res, err := Run(context.Background(), b.cfg, Options{Certificate: true}, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Result != ResultFailed || res.ExitCode != ExitConfig || !strings.Contains(res.Message, "quarantaine illisible") {
+		t.Fatalf("%s (%d) %s", res.Result, res.ExitCode, res.Message)
+	}
+	if b.b.gets != 0 || certified {
+		t.Errorf("%d lecture(s), certificat %v", b.b.gets, certified)
+	}
+	if b.rep.last == nil || b.rep.last.Result != ResultFailed {
+		t.Errorf("bilan : %+v", b.rep.last)
+	}
+}
+
+// status.json illisible : la fraîcheur des préparations ne se vérifie pas, leurs jobs
+// finissent partiels ; un job de fichiers n'en dépend pas.
+func TestVerifyUnreadableStatus(t *testing.T) {
+	b := newBench(t)
+	b.file(t, "a.txt", "a")
+	b.prepareJob("j", config.Prepare{ID: "m", Type: config.PrepareDBExport, Engine: config.EngineMySQL})
+	b.b.put("srv01/j/a.sql.gz", gz([]byte("-- Dump completed\n")), t0)
+	d := b.deps()
+	d.Status, d.StatusErr = nil, fmt.Errorf("status.json illisible")
+	res, err := Run(context.Background(), b.cfg, Options{}, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Result != ResultPartial || res.Jobs[0].Result != ResultOK || res.Jobs[1].Result != ResultPartial {
+		t.Fatalf("%s %+v", res.Result, res.Jobs)
+	}
+	if !strings.Contains(res.Jobs[1].Message, "fraîcheur non vérifiée") || len(res.Warnings) != 1 {
+		t.Errorf("%q %q", res.Jobs[1].Message, res.Warnings)
+	}
+}
+
+func TestConfigWarningsNoFileSampled(t *testing.T) {
+	b := newBench(t)
+	b.cfg.Jobs = append(b.cfg.Jobs, config.Job{ID: "db", Destination: "x", Prepare: "m"})
+	b.cfg.Verify.SampleFiles = new(int)
+	w := ConfigWarnings(b.cfg, nil, nil)
+	if len(w) != 1 || !strings.Contains(w[0], "sample_files: 0") || !strings.Contains(w[0], "(data)") {
+		t.Fatalf("%q", w)
+	}
+	b.cfg.Verify.Jobs = []string{"db"}
+	if w := ConfigWarnings(b.cfg, nil, nil); len(w) != 0 {
+		t.Errorf("verify.jobs limité aux préparations : %q", w)
+	}
+}
+
+// ETag d'une autre forme : taille seule (la comparaison à la source passe aussi par
+// l'ETag) ; le job reste ok mais le dit.
+func TestVerifySizeOnlyIsSaid(t *testing.T) {
+	b := newBench(t)
+	b.file(t, "a.bin", "abc")
+	b.b.objs[0].etag = `"0123456789abcdef0123456789abcdef-3"`
+	res := b.run(t, Options{})
+	if res.Result != ResultOK || !res.Jobs[0].ContentUnchecked || res.Jobs[0].ETagUnchecked != 1 {
+		t.Fatalf("taille seule : %s %+v", res.Result, res.Jobs[0])
 	}
 }

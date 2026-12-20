@@ -36,6 +36,7 @@ notify:
     type: healthchecks
     url: credential:hc-url
     # include_machine: false   # retire du bilan les rubriques machine et disks
+    # allow_private: true      # destination sur le réseau local (refusée sinon)
   # Avertissement quand un volume utilisé passe sous les deux seuils (0 : seuil désactivé).
   # disk_free_warning:
   #   percent: 10

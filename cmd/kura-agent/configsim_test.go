@@ -202,3 +202,14 @@ func TestSimulateJobInclude(t *testing.T) {
 		t.Errorf("filtres : %s", a)
 	}
 }
+
+// La simulation ne lance pas une CLI AWS qu'un utilisateur peut modifier.
+func TestSimulationRefusesUserWritableAWS(t *testing.T) {
+	aws := filepath.Join(t.TempDir(), "aws")
+	if err := os.WriteFile(aws, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := realSimDeps().resolveAWS(aws); err == nil || !strings.Contains(err.Error(), "refusée pour la simulation") {
+		t.Fatalf("CLI modifiable acceptée : %v", err)
+	}
+}

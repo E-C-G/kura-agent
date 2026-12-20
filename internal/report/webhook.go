@@ -1,6 +1,8 @@
 package report
 
 import (
+	"github.com/E-C-G/kura-agent/internal/safefile"
+
 	"bytes"
 	"context"
 	"crypto/hmac"
@@ -304,7 +306,7 @@ func (w *webhook) queue(p Payload) error {
 		return err
 	}
 	name := filepath.Join(w.opt.PendingDir, safeName(p.RunID)+".json")
-	if err := os.WriteFile(name, data, 0o644); err != nil {
+	if err := safefile.WriteFile(name, data, 0o644); err != nil {
 		return err
 	}
 	files := w.pendingFiles()

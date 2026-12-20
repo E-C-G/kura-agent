@@ -2,6 +2,7 @@ package verify
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/E-C-G/kura-agent/internal/state"
@@ -13,7 +14,8 @@ import (
 //   - plafond max_bytes plus petit que le plus gros résultat de préparation d'un job testé
 //     (il ne serait jamais relu en entier) ;
 //   - volume téléchargé sur 30 jours (max_bytes × tests sur 30 jours) au-delà du volume du
-//     bucket : au-delà, la sortie n'est plus gratuite chez Wasabi.
+//     bucket : au-delà, la sortie n'est plus gratuite chez Wasabi ;
+//   - sample_files: 0 avec des jobs de fichiers testés : ils ne seraient jamais relus.
 func ConfigWarnings(cfg *config.Config, st *state.Status, last *Result) []string {
 	set := cfg.VerifySettings()
 	if !set.Configured {
@@ -30,6 +32,18 @@ func ConfigWarnings(cfg *config.Config, st *state.Status, last *Result) []string
 				out = append(out, fmt.Sprintf("verify.max_bytes (%s) : plus petit que le dernier résultat de la préparation %s (%s), qui ne sera pas relu en entier",
 					sizeLabel(set.MaxBytes), j.Prepare, sizeLabel(size)))
 			}
+		}
+	}
+	if set.SampleFiles == 0 {
+		var files []string
+		for _, j := range jobs {
+			if j.Prepare == "" {
+				files = append(files, j.ID)
+			}
+		}
+		if len(files) > 0 {
+			out = append(out, fmt.Sprintf("verify.sample_files: 0 : les jobs de fichiers (%s) ne seront pas relus, le test sera partiel ; mettre sample_files à 1 ou plus, ou limiter verify.jobs aux préparations",
+				strings.Join(files, ", ")))
 		}
 	}
 	if set.Every > 0 && last != nil {

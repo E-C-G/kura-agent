@@ -124,27 +124,8 @@ func splitLines(data []byte) [][]byte {
 
 // writeLines remplace path par lines, par fichier temporaire renommé (lecteurs
 // jamais face à un fichier à moitié écrit), lisible par tous.
-func writeLines(path, pattern string, lines [][]byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), pattern)
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(append(bytes.Join(lines, []byte("\n")), '\n')); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(0o644); err != nil {
-		tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return rename(tmp.Name(), path)
+func writeLines(path, _ string, lines [][]byte) error {
+	return writeFile(path, append(bytes.Join(lines, []byte("\n")), '\n'), 0o644)
 }
 
 // AppendCapped ajoute v en JSON à la fin du fichier JSON Lines path et ne garde que
@@ -168,4 +149,20 @@ func ReadLines(path string) ([][]byte, error) {
 		return nil, err
 	}
 	return splitLines(data), nil
+}
+
+// Posted indique si la suspension s a été posée par kura-agent suspend : la
+// commande note chaque suspension dans suspensions.jsonl, et la dernière entrée du
+// journal est alors s elle-même. Un suspend.json écrit autrement (à la main, par un
+// autre programme) n'y correspond pas.
+func Posted(suspendFile string, s *Suspension) bool {
+	if s == nil {
+		return false
+	}
+	log := ReadSuspensionLog(suspendFile)
+	if len(log) == 0 {
+		return false
+	}
+	l := log[len(log)-1]
+	return l.Until.Equal(s.Until) && l.At.Equal(s.At) && l.By == s.By
 }

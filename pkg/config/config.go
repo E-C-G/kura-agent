@@ -50,7 +50,7 @@ type Update struct {
 // Profile décrit la destination Wasabi et l'outil de copie.
 type Profile struct {
 	Name       string `yaml:"name"`
-	AWSCLI     string `yaml:"aws_cli"`     // chemin de aws.exe ; vide = recherche dans le PATH
+	AWSCLI     string `yaml:"aws_cli"`     // chemin de aws ; vide = emplacement officiel, puis dossiers fixes (jamais le PATH)
 	AWSProfile string `yaml:"aws_profile"` // profil de ~/.aws/credentials ; jamais de clé ici
 	// AWSCredentials désigne les clés d'accès rangées dans le coffre de l'agent
 	// (credential:<nom>, saisies par `kura-agent credentials set-aws <nom>`). C'est la
@@ -344,6 +344,10 @@ type Report struct {
 	// démarrage, CLI AWS) et disks (espace libre). Absent : oui. false les retire, pour un
 	// client qui ne veut pas les voir sortir.
 	IncludeMachine *bool `yaml:"include_machine"`
+	// AllowPrivate : le bilan peut partir vers une adresse interne (bouclage, réseau
+	// privé, lien local), refusée sinon après résolution du nom. Pour un webhook ou un
+	// healthchecks auto-hébergé sur le réseau local, voulu.
+	AllowPrivate bool `yaml:"allow_private"`
 }
 
 // MachineIncluded indique si le bilan porte les rubriques machine et disks.

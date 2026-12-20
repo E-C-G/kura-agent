@@ -1,12 +1,13 @@
 package main
 
 import (
+	"github.com/E-C-G/kura-agent/internal/safefile"
+
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/E-C-G/kura-agent/internal/confedit"
@@ -105,14 +106,7 @@ func orUnknown(s string) string {
 // (fichier temporaire renommé, lisible par tous : aucun secret, seulement des
 // références credential:).
 func writeKnownConfig(file string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
-		return err
-	}
-	tmp := file + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, file)
+	return safefile.WriteFile(file, data, 0o644)
 }
 
 // outsideChange compare la configuration installée (data, déjà chargée en cur) à

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"github.com/E-C-G/kura-agent/internal/safefile"
+
 	"bytes"
 	"errors"
 	"flag"
@@ -723,14 +725,7 @@ func installConfigData(data []byte, src, dst string, now time.Time) (backup stri
 		// Illisible mais présente : ne jamais l'écraser sans copie.
 		return "", fmt.Errorf("lecture de %s : %w", dst, err)
 	}
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
-		return backup, err
-	}
-	tmp := dst + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return backup, err
-	}
-	return backup, os.Rename(tmp, dst)
+	return backup, safefile.WriteFile(dst, data, 0o644)
 }
 
 func samePath(a, b string) bool {

@@ -126,7 +126,7 @@ func Build(in Inputs) pra.Payload {
 			TotalFiles: j.TotalFiles, TotalBytes: j.TotalBytes, ETagOK: j.ETagOK, ETagUnchecked: j.ETagUnchecked,
 			SourceOK: j.SourceOK, SourceChanged: j.SourceChanged, SourceDifferent: j.SourceDifferent,
 			Different: j.Different, Unreadable: j.Unreadable, NotTested: j.NotTested, Quarantined: j.Quarantined,
-			Message: j.Message}
+			Message: j.Message, ContentUnchecked: j.ContentUnchecked}
 		for _, c := range j.Checks {
 			jc.Checks = append(jc.Checks, pra.Check{Type: c.Type, Result: c.Result, Files: c.Files, Entries: c.Entries})
 		}

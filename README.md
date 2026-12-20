@@ -30,6 +30,7 @@ Console d'administration associée : [E-C-G/kura-ctl](https://github.com/E-C-G/k
 | 14 | Repérage d'une désactivation (EVO-31) : suspension, reprise, désinstallation, configuration modifiée (avec `config apply`, `install` ou hors de Kura) signalées tout de suite à la destination du bilan, en alerte quand la sauvegarde est coupée ou affaiblie ; message webhook `protection_changed` | **fait** |
 | 15 | Fréquence et filtre par job (EVO-01) : `include`, `every`, `days`, résultat `not_due`, `run --all`, retard par job, schéma 3 du webhook | **fait** |
 | 16 | Certificat de PRA (EVO-22) : clé de signature Ed25519 du poste remise par le paquet `.kura` (secret `ed25519`, paquet « clé de signature seule »), format `kura-pra` v1 (`pkg/pra`), `verify --certificate` et `verify.certificate`, `kura-agent certificate`, RPO et RTO, bilan (lot 1) ; import, PDF et alertes dans la console kura-ctl (lots 2 à 4) | lot 1 **fait** |
+| 17 | Durcissements (EVO-37 à 41) : test de restauration sans « ok » sans fichier relu ni quarantaine lue, certificat signé à la fin du test seulement, contenu non relu signalé ; écritures qui ne suivent jamais un lien dans les dossiers de l'agent ; suspension toujours signalée, affaiblissements complétés, canal de l'icône réservé à l'agent ; noms de bases, adresses internes du bilan, CLI AWS hors PATH, recompte du garde-fou, numéro du certificat, `KURA_DEV` sous root, simulation de l'éditeur, actions épinglées | **fait** |
 
 Commandes disponibles : `run`, `validate`, `status`, `history`, `credentials`, `import`, `install`, `config`,
 `uninstall`, `suspend`, `tray`, `self-update`, `restore`, `verify`, `certificate`, `version`.
@@ -159,10 +160,11 @@ intégrée à l'agent, dont l'empreinte est contrôlée (`FB5D B77F D5C1 18B8 05
 kura-agent) ; puis `aws/install` installe dans `/usr/local/aws-cli`, lien `/usr/local/bin/aws`.
 La CLI du paquet snap (`/snap/bin/aws`) est écartée : `snap-confine` exige des droits que le
 service n'a pas (il ne garde que la lecture du disque), elle échoue sous le service alors qu'elle
-marche avec `sudo`. `install` installe alors la version officielle, qui passe avant dans le PATH.
+marche avec `sudo`. `install` installe alors la version officielle, cherchée avant elle.
 
 `KURA_DEV=1` autorise, pour le développement uniquement, des remplaçants non sûrs (secrets non
-chiffrés, processus lus dans `/proc`). Emplacements prévus : `/var/lib/kura`, `/etc/kura` et
+chiffrés, processus lus dans `/proc`) ; il est ignoré, avec un message, dans une commande
+lancée en root (ou administrateur, SYSTEM). Emplacements prévus : `/var/lib/kura`, `/etc/kura` et
 `/var/log/kura` sous Linux ; `/Library/Application Support/Kura` et `/Library/Logs/Kura` sous
 macOS (`internal/paths`). Les exclusions (`--exclude`) suivent les règles du système : sans casse
 ni sens des barres sous Windows, chemins Unix tels quels ailleurs.
@@ -299,7 +301,7 @@ remet un kit (exécutables, MSI de la CLI AWS, paquet `.kura` avec configuration
 
 ### CLI AWS absente
 
-Si `aws` n'est ni dans le PATH ni dans `C:\Program Files\Amazon\AWSCLIV2` (et que
+Si `aws` n'est pas dans `C:\Program Files\Amazon\AWSCLIV2` (et que
 `profile.aws_cli` est vide ou désigne ce dossier), `install` installe la CLI AWS v2 juste après
 avoir protégé `C:\ProgramData\Kura` :
 
@@ -316,15 +318,17 @@ avoir protégé `C:\ProgramData\Kura` :
 4. `msiexec /i … /qn /norestart`, journal dans `C:\ProgramData\Kura\awscli\awscli-install.log`,
    puis `aws --version`.
 
-Une CLI AWS v1 trouvée dans le PATH est refusée (la désinstaller, ou renseigner `profile.aws_cli`) ;
+Une CLI AWS v1 trouvée est refusée (la désinstaller, ou renseigner `profile.aws_cli`) ;
 une CLI présente qui ne répond pas est signalée, et `validate` tranche. Une CLI v2 antérieure à
 la version minimale (`MinCLIVersion`, 2.32.0) est mise à jour ; un paquet authentiquement signé
 mais plus ancien, posé à côté du paquet `.kura`, est refusé (versions aux failles connues).
 
 Un autre chemin dans `profile.aws_cli` n'est jamais installé automatiquement. L'agent cherche
 d'abord `aws.exe` dans `C:\Program Files\Amazon\AWSCLIV2` (`/usr/local/bin/aws` sous Linux et
-macOS), puis dans le PATH : un dossier du PATH modifiable par un utilisateur ne peut pas lui
-substituer un autre `aws`.
+macOS), puis, sous Linux et macOS seulement, dans des dossiers fixes modifiables par root seul
+(`/usr/local/bin`, `/usr/bin`, `/bin`) ; **jamais dans le PATH**, qu'un utilisateur pourrait
+modifier pour substituer son propre `aws`. Une CLI installée ailleurs se désigne par
+`profile.aws_cli`.
 
 ### Installer depuis un paquet de la console
 
@@ -556,6 +560,7 @@ le compte figure dans `tray.allow_run_now`.
 ```bat
 kura-agent suspend 4h          :: ou tomorrow (demain 08:00), 31 jours au plus
 kura-agent suspend off         :: reprise
+kura-agent suspend --force 4h  :: même sans destination du bilan connue (non signalée)
 ```
 Pendant une suspension, la tâche (`run --scheduled`) se termine aussitôt sans rien faire ; un
 `kura-agent run` lancé à la main n'est pas concerné. La suspension est signalée tout de suite à la
@@ -753,6 +758,11 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
   refuser un bilan rejoué. Jeton, URL et noms de fichiers ne figurent jamais dans le corps.
 - Aucune redirection n'est suivie (le jeton et l'URL de ping ne partent jamais ailleurs) ;
   l'adresse lue dans le coffre doit être en `https://`, comme dans la configuration.
+- Adresses internes refusées : après résolution du nom, le bilan (et tout signal) ne part pas
+  vers une adresse de bouclage, privée (10/8, 172.16/12, 192.168/16, fc00::/7), de lien local
+  (169.254/16, fe80::/10) ou partagée (100.64/10), sans nouvelle tentative. Pour un webhook ou un
+  healthchecks auto-hébergé sur le réseau local, voulu, poser `allow_private: true` sous
+  `notify.report`. Derrière un mandataire (`HTTPS_PROXY`), c'est lui qui joint la destination.
 - 3 essais (puis 5 s, puis 15 s d'attente) ; en cas d'échec, le bilan est gardé dans
   `C:\ProgramData\Kura\pending\` et renvoyé, dans l'ordre, avant le suivant (20 au plus).
 - Côté broker, prévoir aussi un contrôle quotidien « aucun bilan réussi depuis 48 h », que l'agent
@@ -809,6 +819,8 @@ sauvegarde, à deux niveaux :
 | Événement | Quand | Niveau |
 | --- | --- | --- |
 | Suspension | `kura-agent suspend`, **Suspendre** de l'icône | alerte si au moins une exécution planifiée tombe dans la suspension, trace sinon |
+| Passage planifié pendant une suspension | chaque `run --scheduled` sauté | alerte, à chaque passage |
+| Suspension posée hors de Kura | `run --scheduled` devant un `suspend.json` que `kura-agent suspend` n'a pas écrit | alerte ; la suspension est ignorée et la sauvegarde a lieu |
 | Reprise | `kura-agent suspend off`, pendant une suspension | trace |
 | Désinstallation | `kura-agent uninstall`, avant tout retrait | alerte |
 | Configuration modifiée | `config apply`, éditeur de l'icône, `install` sur une configuration différente | alerte si elle affaiblit la protection, trace sinon |
@@ -819,8 +831,20 @@ retire un job ou change sa source, ajoute des exclusions à un job, pose `delete
 garde-fou (`min_source_files` abaissé, `max_deletes` ou `max_delete_ratio` relevé ou mis à 0),
 espace la planification (moins de déclenchements sur 14 jours), restreint un job (`include` posé
 ou motif retiré, `every` allongé, jours `days` retirés), retire une préparation ou le test
-de restauration (`verify` retiré ou `every: off`). Si elle retire ou change `notify.report`,
+de restauration (`verify` retiré ou `every: off`). Elle l'affaiblit aussi quand elle étend ce
+que l'agent lance sur le poste : préparation ajoutée ou changée de type, gel des conteneurs
+d'un `docker_volume` (le service rejoint alors le groupe `docker`), `pre_tasks` ou `post_tasks`
+changées, outil de `tools` ajouté ou changé. Si elle retire ou change `notify.report`,
 l'alerte part sur l'**ancienne** destination, celle que l'on surveille ; la nouvelle reçoit une trace.
+
+**Suspension toujours signalée.** `kura-agent suspend` prend la destination du bilan dans la
+configuration installée ou, si elle est illisible, dans sa copie de référence `config.known.yaml`.
+Sans aucune destination connue, la suspension est refusée (code 2), sauf avec `--force`. Si
+l'envoi échoue, la commande le dit, et le signal repart de toute façon à chaque passage planifié :
+tant que dure la suspension, chaque `run --scheduled` envoie une alerte « passage planifié sauté »,
+et le check reste en échec. Chaque suspension est notée dans `suspensions.jsonl` ; un
+`suspend.json` qui ne correspond pas à la dernière entrée n'a pas été posé par la commande : il
+est ignoré et signalé.
 
 Corps du signal healthchecks :
 
@@ -1063,7 +1087,9 @@ Le format est défini dans `pkg/pack`, importé par la console : un seul code fa
    les restaurations jusqu'à correction.
    Pour chaque job avec `delete: true`, **avant chaque tentative** de synchronisation : vérifie la
    source, compte ses fichiers, simule (`--dryrun`) et bloque le job si la source semble vide ou si les
-   suppressions prévues dépassent les seuils. Un job bloqué ne touche pas au bucket.
+   suppressions prévues dépassent les seuils. La source est recomptée juste après la simulation,
+   avant la synchronisation réelle : passée sous `min_source_files` entre-temps, le job est bloqué
+   de même. Un job bloqué ne touche pas au bucket.
    - Tout job avec `delete: true` exige au moins 1 fichier dans sa source, même avec une section
      `guard` partielle.
    - `--force-deletes`, toujours avec un seul `--job`, lève les plafonds de suppressions (`max_deletes`,
@@ -1724,7 +1750,7 @@ Configuration (section facultative, ajoutée au format `version: 1`) :
 ```yaml
 verify:
   every: 7d               # de 1d à 90d, 7d par défaut ; off : jamais planifié, commande manuelle seule
-  sample_files: 20        # fichiers tirés au hasard par job de fichiers (0 : résultats de préparation seuls)
+  sample_files: 20        # fichiers tirés au hasard par job de fichiers (0 : aucun, ces jobs finissent partiels)
   max_bytes: 5GB          # plafond téléchargé par test
   jobs: [compta, data]    # facultatif ; absent : tous les jobs
   timeout: 2h             # défaut 2 h
@@ -1739,7 +1765,9 @@ défaut. Le maximum de 90 jours suit la durée de garde des versions du bucket. 
 la section (jobs connus, `every` de 1d à 90d) et avertit : jobs chiffrés, dont le test ne relira que
 la structure ; plafond plus petit que le dernier résultat d'une préparation testée ; volume relu
 sur 30 jours (`max_bytes` × tests sur 30 jours) au-delà du volume du bucket noté au dernier test,
-au-delà duquel la sortie n'est plus gratuite chez Wasabi.
+au-delà duquel la sortie n'est plus gratuite chez Wasabi ; `sample_files: 0` avec des jobs de
+fichiers testés, qui ne seront jamais relus (pour ne tester que les préparations, limiter
+`verify.jobs` aux jobs de préparation).
 
 **Planification.** Pas de tâche planifiée de plus : à la fin d'une sauvegarde planifiée réussie
 (code 0 ou 1), complète et réelle, `run` lance le test si le dernier date de plus de `every` (à
@@ -1752,6 +1780,8 @@ simulation ne lance jamais de test.
 
 1. Verrou de la sauvegarde (`run.lock`) : refusé (code 4) si une sauvegarde ou une restauration en
    place tourne ; une sauvegarde planifiée qui tombe pendant le test finit en « déjà en cours ».
+   Quarantaine illisible : arrêt avant toute lecture du bucket (échec, code 3), comme `restore` ;
+   la corriger, puis relancer le test.
 2. Inventaire : pour chaque job, l'état le plus récent du bucket sous sa destination (comme
    `restore --list`, fichiers supprimés exclus) ; préfixes en quarantaine laissés de côté et signalés.
 3. Échantillon : par job de fichiers, `sample_files` fichiers au hasard plus le plus récent ; par
@@ -1783,13 +1813,24 @@ L'agent ne détient aucune clé privée de déchiffrement : un chiffré gpg ou a
 coupure à l'intérieur du dernier bloc d'un chiffré age ne se voit pas sans la clé : la taille et
 l'empreinte comparées au bucket prouvent seulement que la copie est celle envoyée. Fraîcheur : la
 version la plus récente d'un résultat de préparation doit dater d'après la dernière exécution
-réussie de son job, moins 24 h ; sinon avertissement « résultat ancien ».
+réussie de son job, moins 24 h ; sinon avertissement « résultat ancien ». Si `status.json` est
+illisible, la fraîcheur ne se vérifie pas : chaque job de préparation finit partiel (« fraîcheur
+non vérifiée »).
 
-**Résultat.** **ok** : tout l'échantillon relu et contrôlé. **Partiel** : au moins un contrôle
-impossible (plafond atteint, outil absent, préfixe en quarantaine, durée `timeout` atteinte), un
-fichier différent de la source à date égale ou un résultat ancien, sans aucun échec. **Échec** :
-un fichier illisible, une empreinte différente, un contrôle de préparation qui échoue, le bucket
-injoignable, l'espace disque insuffisant.
+**Résultat.** **ok** : tout l'échantillon relu et contrôlé, au moins un fichier relu par job de
+fichiers. **Partiel** : au moins un contrôle impossible (plafond atteint, outil absent, préfixe en
+quarantaine, durée `timeout` atteinte), un job de fichiers dont aucun fichier n'a été relu
+(`sample_files: 0`), un fichier différent de la source à date égale, un résultat ancien ou dont la
+fraîcheur n'a pu être vérifiée, sans aucun échec. **Échec** : un fichier illisible, une empreinte
+différente, un contrôle de préparation qui échoue, la quarantaine illisible, le bucket injoignable,
+l'espace disque insuffisant. Un job ok dont aucun fichier relu n'a pu être contrôlé dans son contenu
+(chiffrés gpg ou age en structure seule, ETag d'une autre forme en taille seule) porte la mention
+« contenu non relu : structure ou taille seule » (`content_unchecked`, repris dans le certificat).
+
+**Ce que le test prouve.** Que le bucket rend, pour l'échantillon, des versions complètes, lisibles
+et conformes à ce qui a été envoyé (ETag, et fichier du poste quand il n'a pas changé). Il ne prouve
+pas l'intégrité face à un bucket contrôlé par un tiers, qui servirait un contenu et un ETag
+assortis, ni le contenu d'un chiffré, que l'agent ne peut pas déchiffrer.
 
 Sur le poste : `verify.json` (dernier test, lu par `kura-agent status` : « Dernier test de
 restauration : ok, 14/12 03:12, 1,8 Go relus en 4 min 10 s »), `verifications.jsonl` (une ligne par
@@ -1854,9 +1895,9 @@ Codes de sortie de `verify` :
 | Code | Signification |
 | --- | --- |
 | 0 | Test réussi |
-| 1 | Test partiel (contrôle impossible, plafond atteint, résultat ancien) |
+| 1 | Test partiel (contrôle impossible, plafond atteint, aucun fichier relu pour un job, résultat ancien) |
 | 2 | Test en échec (fichier illisible, empreinte différente, contrôle de préparation en échec) |
-| 3 | Configuration invalide, outil introuvable, clé absente |
+| 3 | Configuration invalide, outil introuvable, clé absente, quarantaine illisible |
 | 4 | Refusé : sauvegarde ou restauration en cours, droits, espace disque |
 | 5 | Bucket injoignable ou clé refusée |
 | 6 | Annulé |
@@ -1874,7 +1915,7 @@ aucun, seulement son bilan.
 
 ```sh
 kura-agent verify --certificate                 # test, puis certificat s'il est réussi ou partiel
-kura-agent certificate --last                   # certificat du dernier test ; produit depuis verify.json s'il manque, sans refaire le test
+kura-agent certificate --last                   # certificat produit à la fin du dernier test, sans refaire le test
 kura-agent certificate --last --json            # le certificat signé, tel quel
 kura-agent certificate --list                   # certificats gardés sur le poste
 kura-agent certificate --public-key             # clé publique (base64) et empreinte, à comparer à la console
@@ -1912,12 +1953,13 @@ ne vont jamais dans le bucket : la console ne les y lirait pas, et un attaquant 
 pourrait les y remplacer ; ils se remettent à la console par import.
 
 **Ce que prouve la signature** : qu'un test a tourné sur une machine qui détient la clé du poste.
-Elle ne protège pas contre un administrateur du poste qui voudrait tricher (binaire modifié lancé
-avec la vraie clé, `verify.json` retouché avant `certificate --last`) ; la version de l'agent et
-l'empreinte de la configuration y figurent pour cela.
+Le certificat n'est signé qu'à la fin du test, par le processus qui l'a mené : `certificate --last`
+ressort celui qui a été gardé et n'en produit jamais après coup depuis `verify.json`. La signature
+ne protège pas contre un administrateur du poste qui voudrait tricher (binaire modifié lancé avec
+la vraie clé) ; la version de l'agent et l'empreinte de la configuration y figurent pour cela.
 
 Codes de sortie de `certificate` : 0 ok · 2 signature invalide ou fichier illisible (`--verify`) ·
-3 aucun certificat possible (aucun test, test en échec ou limité à certains jobs) · 4 refusé
+3 aucun certificat (aucun test, test sans certificat demandé, en échec ou limité à certains jobs) · 4 refusé
 (options, droits) · 7 clé de signature absente ou illisible.
 
 ## Codes de sortie de `run`
@@ -1976,6 +2018,15 @@ C:\ProgramData\Kura\
 
 `KURA_DATA_DIR` remplace `C:\ProgramData\Kura` (tests, développement).
 
+Sous Linux, `/var/lib/kura` et `/var/log/kura` appartiennent au compte du service, alors que des
+commandes lancées en root (`install`, `config apply`, `verify`, `suspend`, `self-update`) y
+écrivent. Aucune de ces écritures ne suit un lien (`internal/safefile`) : chaque dossier sous le
+plus proche parent de confiance est ouvert sans suivre de lien, un fichier est écrit par un
+temporaire au nom aléatoire créé en exclusif puis renommé, et un ajout en fin de journal refuse un
+lien, un fichier d'un autre compte ou à plusieurs liens physiques. Le dossier `edit` et celui du
+coffre refusent un lien et un autre propriétaire. Sous macOS, un outil de préparation qui porte une
+ACL étendue (ou dont l'ACL ne peut être lue) est refusé.
+
 ## Organisation du code
 
 ```text
@@ -2004,6 +2055,8 @@ internal/setup/     ACL, copie des fichiers, icône au démarrage, ancien compte
 internal/awsinstall/ CLI AWS absente : MSI fourni ou téléchargé, signature Amazon vérifiée, msiexec
 internal/schedtask/ tâches \Kura\Sync et \Kura\Restore : XML du Planificateur, schtasks
 internal/paths/     emplacements sur disque
+internal/safefile/  écritures dans les dossiers de l'agent sans jamais suivre un lien (temporaire exclusif renommé, ajout refusé sur un lien ou le fichier d'un autre compte)
+internal/secdir/    dossiers réservés : ACL et refus des points de reparse (Windows), refus d'un lien et d'un autre propriétaire (Linux, macOS)
 internal/selfupdate/ nouvelles versions : releases GitHub, attestation de release vérifiée (sigstore-go)
 internal/prepare/   préparations : outils vérifiés (droits, version), zone de préparation, archive zip
 internal/restore/   restauration : chemin → clé, versions du bucket (SDK AWS), état à une date, écriture confinée
