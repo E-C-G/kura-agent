@@ -439,6 +439,9 @@ func (a *app) showMenu() {
 	if v.NextLine != "" {
 		add(menu, mfString|mfGrayed, 0, v.NextLine)
 	}
+	for _, l := range v.JobLines {
+		add(menu, mfString|mfGrayed, 0, l)
+	}
 	sep()
 	if v.ShowRunNow {
 		flags := uintptr(mfString)

@@ -22,6 +22,7 @@ const DetailsTitle = "Kura – détails de la dernière sauvegarde"
 var resultLabels = map[string]string{
 	state.ResultOK: "OK", state.ResultWarning: "avertissement", state.ResultError: "erreur",
 	state.ResultGuard: "bloqué par le garde-fou", state.ResultCancelled: "annulée", state.ResultSkipped: "sauté",
+	state.ResultNotDue: "pas dû",
 }
 
 func resultLabel(r string) string {

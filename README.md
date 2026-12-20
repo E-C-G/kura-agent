@@ -23,11 +23,13 @@ Console d'administration associée : [E-C-G/kura-ctl](https://github.com/E-C-G/k
 | 7 | `self-update` : recherche et vérification de l'attestation GitHub, installation, retour arrière, icône | **fait** |
 | 8 | Préparations avant les jobs : archive zip (lot 1) ; exports de bases (lot 2), chiffrement gpg et age (lot 3) | **fait** |
 | 9 | Volumes Docker (`docker_volume`, Linux) : gel des conteneurs, archive, reprise après un arrêt brutal (lot 1) ; console (lot 2) | lot 1 **fait** |
-| 10 | Modifier la configuration installée : `config apply`, éditeur de l'icône après l'invite UAC (lot 1) ; aides (exclure un fichier en échec, simulation) (lot 2) | lot 1 **fait** |
+| 10 | Modifier la configuration installée : `config apply`, éditeur de l'icône après l'invite UAC (lot 1) ; aides (exclure un fichier en échec, simulation, listes ancrées partagées) (lot 2) | **fait** |
 | 11 | Bilan plus complet (EVO-19) : durées, phases, tentatives, gel Docker, pré-tâches, prochaine exécution, schéma 2 du webhook (lot 1) ; machine, espace libre et seuil, `include_machine` (lot 2) ; icône : fenêtre de détails, état orange sous le seuil d'espace libre, durée dans le menu (lot 3) | **fait** |
 | 12 | Historique (EVO-20) : `kura-agent history` (résumé de la période, jobs, préparations, exécutions, `--json`), `logging.history_days` (lot 1) ; onglet « 30 derniers jours » de la fenêtre de détails de l'icône (lot 2) | **fait** |
 | 13 | Test de restauration (EVO-04) : `kura-agent verify`, section `verify`, échantillon, tailles et ETag, comparaison à la source, `verify.json`, `verifications.jsonl`, bilan et `verify_finished` (lot 1) ; contrôles des préparations (zip, PostgreSQL, MySQL et MariaDB, SQL Server, Docker, gpg, age) et fraîcheur (lot 2) ; test lancé par `run` quand il est dû, `status`, `history`, fenêtre de détails de l'icône (lot 3) | **fait** |
-| 14 | Certificat de PRA (EVO-22) : clé de signature Ed25519 du poste remise par le paquet `.kura` (secret `ed25519`, paquet « clé de signature seule »), format `kura-pra` v1 (`pkg/pra`), `verify --certificate` et `verify.certificate`, `kura-agent certificate`, RPO et RTO, bilan (lot 1) ; import, PDF et alertes dans la console kura-ctl (lots 2 à 4) | lot 1 **fait** |
+| 14 | Repérage d'une désactivation (EVO-31) : suspension, reprise, désinstallation, configuration modifiée (avec `config apply`, `install` ou hors de Kura) signalées tout de suite à la destination du bilan, en alerte quand la sauvegarde est coupée ou affaiblie ; message webhook `protection_changed` | **fait** |
+| 15 | Fréquence et filtre par job (EVO-01) : `include`, `every`, `days`, résultat `not_due`, `run --all`, retard par job, schéma 3 du webhook | **fait** |
+| 16 | Certificat de PRA (EVO-22) : clé de signature Ed25519 du poste remise par le paquet `.kura` (secret `ed25519`, paquet « clé de signature seule »), format `kura-pra` v1 (`pkg/pra`), `verify --certificate` et `verify.certificate`, `kura-agent certificate`, RPO et RTO, bilan (lot 1) ; import, PDF et alertes dans la console kura-ctl (lots 2 à 4) | lot 1 **fait** |
 
 Commandes disponibles : `run`, `validate`, `status`, `history`, `credentials`, `import`, `install`, `config`,
 `uninstall`, `suspend`, `tray`, `self-update`, `restore`, `verify`, `certificate`, `version`.
@@ -358,7 +360,10 @@ kura-agent uninstall              :: tâches \Kura\Sync et \Kura\Restore, icône
 kura-agent uninstall --purge      :: efface aussi C:\ProgramData\Kura (configuration, secrets, journaux)
 ```
 
-`uninstall` refuse de s'exécuter pendant une sauvegarde.
+`uninstall` refuse de s'exécuter pendant une sauvegarde. Avant de retirer quoi que ce soit, il
+signale la désinstallation en **alerte** à la destination du bilan (healthchecks `<url>/fail`,
+webhook `protection_changed`, voir « Désactivation signalée ») ; une destination injoignable ne
+l'empêche pas. Après une désinstallation voulue, mettre le check en pause chez healthchecks.
 
 ### Modifier la configuration installée
 
@@ -384,14 +389,16 @@ installer la CLI AWS :
    configuration* de l'icône) puis importée dans la console ;
 2. demande les secrets `credential:` absents du coffre ;
 3. lance `validate` sur le nouveau texte, copié dans `C:\ProgramData\Kura\edit` (administrateurs
-   seulement) ;
+   seulement), sans le signal de test au bilan (la modification y est tracée une fois faite) ;
 4. sous le verrou des exécutions (une sauvegarde en cours garde la configuration lue au départ ;
    sans `--wait`, refus), copie l'ancienne version en `config.yaml.<date>.bak` (20 gardées) et
    remplace `config.yaml` ;
 5. réenregistre la planification seulement si `schedule`, `tray.users` ou `tray.allow_run_now`
    changent ; en cas d'échec, l'ancienne configuration et sa planification sont remises ;
-6. inscrit la modification dans `logs\config-changes.log` (comptes, copie, lignes changées) et,
-   avec healthchecks, envoie la ligne au journal du check (`<url>/log`, état inchangé).
+6. inscrit la modification dans `logs\config-changes.log` (comptes, copie, lignes changées),
+   garde la copie de référence `config.known.yaml` et signale la modification à la destination
+   du bilan : **alerte** si elle affaiblit la protection, trace sinon (voir « Désactivation
+   signalée »). `install` qui remplace une configuration différente fait de même.
 
 Codes de sortie : 0 appliquée ou inchangée, 2 refusée ou en échec (configuration installée inchangée).
 
@@ -459,6 +466,16 @@ l'éditeur lit lui-même la configuration installée et n'a aucune boîte de fic
 - si la configuration installée a changé pendant l'édition (`install`, `import`, autre édition),
   les deux versions sont montrées : remplacer par la sienne, recharger l'installée, ou revenir ;
 - **Versions précédentes…** ouvre une copie `.bak` dans l'éditeur, à appliquer comme une modification ;
+- **Exclure un fichier en échec…** liste les fichiers en échec ou ignorés (verrouillés, illisibles)
+  à la dernière sauvegarde (`failed_files` de `status.json`, 50 par job au plus) ; le fichier
+  choisi est ajouté en une ligne à l'`exclude` de son job (chemin relatif à la source, qui
+  n'écarte que lui), à appliquer ensuite ; Ctrl+Z le retire. Si la liste est ancrée
+  (`&dev_exclude`) et reprise par d'autres jobs (`*dev_exclude`), l'éditeur les nomme d'abord ;
+- **Simuler…** lance `aws s3 sync --dryrun` sur le job choisi avec le texte en cours : envois et
+  suppressions prévus, sans rien copier ni supprimer, sans toucher à l'état affiché par l'icône
+  (impossible pour un job qui envoie une préparation). Comme pour une sauvegarde, une source qui
+  est un lien est refusée et les liens ou jonctions de la source sont exclus ;
+- avant d'appliquer, une liste ancrée modifiée et reprise par plusieurs jobs est signalée ;
 - un seul éditeur à la fois ; la fermeture de la session n'écrit rien.
 
 Une fois appliquée, l'icône de la session affiche une notification et relit la configuration.
@@ -541,7 +558,9 @@ kura-agent suspend 4h          :: ou tomorrow (demain 08:00), 31 jours au plus
 kura-agent suspend off         :: reprise
 ```
 Pendant une suspension, la tâche (`run --scheduled`) se termine aussitôt sans rien faire ; un
-`kura-agent run` lancé à la main n'est pas concerné. healthchecks signalera l'absence de signal.
+`kura-agent run` lancé à la main n'est pas concerné. La suspension est signalée tout de suite à la
+destination du bilan : en **alerte** si au moins une exécution planifiée tombe dedans, en trace
+sinon ; la reprise est une trace (voir « Désactivation signalée »).
 
 Pendant les essais : `run` ne dialogue qu'avec les icônes lancées depuis **son propre dossier**.
 Lancé depuis le dossier du zip, il ne joint pas les icônes installées dans `C:\Program Files\Kura`
@@ -629,7 +648,7 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
 ```json
 {
   "event": "run_finished",
-  "schema": 2,
+  "schema": 3,
   "host": "SRV01",
   "profile": "acme-srv01",
   "bucket": "acme-srv01",
@@ -653,7 +672,10 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
     { "id": "data", "result": "ok", "uploaded": 214, "deleted": 3, "exit_code": 0,
       "attempts": 1, "duration_s": 612.3, "guard_s": 38.1 },
     { "id": "outlook", "result": "warning", "uploaded": 2, "deleted": 0, "skipped": 1, "locked": 1, "exit_code": 2,
-      "message": "1 fichier(s) ignoré(s), souvent verrouillés ; voir outlook.log", "attempts": 3, "duration_s": 165.9 }
+      "message": "1 fichier(s) ignoré(s), souvent verrouillés ; voir outlook.log", "attempts": 3, "duration_s": 165.9 },
+    { "id": "pst", "result": "not_due", "uploaded": 0, "deleted": 0, "exit_code": 0,
+      "message": "pas dû : dernière réussite le 17/10/2026, prochain passage possible le 24/10/2026",
+      "attempts": 0, "duration_s": 0, "next_due": "2026-10-24T00:00:00+02:00" }
   ],
   "duration_s": 1033.4,
   "phases": { "pre_tasks_s": 12.1, "prepare_s": 239.8, "jobs_s": 778.2, "post_tasks_s": 3.2 },
@@ -675,8 +697,8 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
 }
 ```
 
-- `success` est vrai quand tous les jobs configurés ont tourné sans erreur ; `partial` quand
-  l'exécution a été lancée avec `--job`.
+- `success` est vrai quand tous les jobs configurés ont tourné sans erreur (ou n'étaient pas dus
+  et restent à jour) ; `partial` quand l'exécution a été lancée avec `--job`.
 - `locked` (seulement s'il y en a) : fichiers verrouillés tolérés (`locked_files`) pas encore
   sauvegardés.
 - `prepares` (seulement si des préparations ont tourné) : `id`, `type`, `result`, `files`, `size`
@@ -710,6 +732,11 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
     `notify.disk_free_warning`.
   - `warnings` : avertissements qui ne changent ni `result`, ni le code de sortie, ni l'état du
     check healthchecks, comme « D: 3,2 Go libres sur 932 Go (0 %) ».
+- **Schéma 3** (agent 0.27 et suivants) : `schema` vaut 3 ; ajoute la valeur `not_due` de
+  `jobs[].result` (job à fréquence propre pas dû ce soir, voir
+  [Fréquence et filtre par job](#fréquence-et-filtre-par-job)) et `jobs[].next_due`. Un
+  scénario qui alerte sur tout job dont le `result` n'est pas `ok` doit ignorer `not_due` ;
+  `success` et le `result` global n'en tiennent pas compte.
 - **Confidentialité.** Le bilan part chez un tiers et se limite au suivi : nom de la machine,
   système et version, architecture, date de démarrage, lettres de lecteur ou points de montage,
   espace libre, durées, noms des jobs et des processus fermés. Jamais d'adresse IP ou MAC, de
@@ -768,6 +795,84 @@ fichiers ; il n'est pas mis en attente s'il ne passe pas.
 `result` : `ok`, `partial` (des fichiers en échec) ou `interrupted` ; `at` est absent pour
 l'état de la dernière sauvegarde.
 
+### Désactivation signalée (EVO-31)
+
+Un attaquant commence souvent par couper les sauvegardes. Sans signal, on ne le verrait qu'à
+l'absence de ping, au bout de la période et du délai de grâce du check (26 h pour une sauvegarde
+quotidienne). L'agent signale donc tout de suite, à `notify.report`, ce qui coupe ou modifie la
+sauvegarde, à deux niveaux :
+
+- **alerte** : healthchecks reçoit `<url>/fail` (le check passe en échec et prévient ; il repasse
+  au vert à la prochaine sauvegarde réussie) ;
+- **trace** : healthchecks reçoit `<url>/log` (journal du check, état inchangé).
+
+| Événement | Quand | Niveau |
+| --- | --- | --- |
+| Suspension | `kura-agent suspend`, **Suspendre** de l'icône | alerte si au moins une exécution planifiée tombe dans la suspension, trace sinon |
+| Reprise | `kura-agent suspend off`, pendant une suspension | trace |
+| Désinstallation | `kura-agent uninstall`, avant tout retrait | alerte |
+| Configuration modifiée | `config apply`, éditeur de l'icône, `install` sur une configuration différente | alerte si elle affaiblit la protection, trace sinon |
+| Configuration modifiée hors de Kura | début de l'exécution suivante | alerte si elle affaiblit la protection, trace sinon |
+
+Une modification **affaiblit la protection** quand elle retire ou change la destination du bilan,
+retire un job ou change sa source, ajoute des exclusions à un job, pose `delete: true`, relâche le
+garde-fou (`min_source_files` abaissé, `max_deletes` ou `max_delete_ratio` relevé ou mis à 0),
+espace la planification (moins de déclenchements sur 14 jours), restreint un job (`include` posé
+ou motif retiré, `every` allongé, jours `days` retirés), retire une préparation ou le test
+de restauration (`verify` retiré ou `every: off`). Si elle retire ou change `notify.report`,
+l'alerte part sur l'**ancienne** destination, celle que l'on surveille ; la nouvelle reçoit une trace.
+
+Corps du signal healthchecks :
+
+```text
+kura-agent : configuration modifiée depuis l'icône par SRV01\admin (+2 −5 lignes ; copie config.yaml.20261220-101203.bak)
+protection affaiblie : job compta retiré ; exclusions ajoutées au job data (*.pst)
+```
+
+**Modification hors de Kura.** `install` et `config apply` gardent une copie de la configuration
+installée, `config.known.yaml`, dans le dossier de données (aucun secret : seulement des références
+`credential:`). Au début d'une exécution réelle de la configuration installée, l'agent compare
+`config.yaml` à cette copie : s'ils diffèrent, il signale la modification (avec sa date et les
+lignes changées), met la copie à jour, puis reprend la ligne dans les avertissements (`warnings`)
+du bilan. Une même modification n'est signalée qu'une fois. Sans copie (poste mis à jour depuis une
+version qui n'en gardait pas), elle est créée sans signal.
+
+Le webhook reçoit un message `protection_changed`, signé comme `run_finished` (jeton ou HMAC),
+sans file d'attente :
+
+```json
+{
+  "event": "protection_changed",
+  "schema": 1,
+  "host": "SRV01",
+  "profile": "acme-srv01",
+  "bucket": "acme-srv01",
+  "change": "config_changed",
+  "alert": true,
+  "by": "SRV01\\admin",
+  "at": "2026-12-20T10:12:03+01:00",
+  "reasons": ["job compta retiré", "exclusions ajoutées au job data (*.pst)"],
+  "summary": "configuration modifiée depuis l'icône par SRV01\\admin (+2 −5 lignes ; copie config.yaml.20261220-101203.bak)",
+  "agent_version": "0.27.0",
+  "sent_at": "2026-12-20T09:12:04Z"
+}
+```
+
+- `change` : `suspended`, `resumed`, `uninstalled`, `config_changed`, `config_changed_outside`.
+- `until` (date de fin) et `skipped_runs` (exécutions planifiées sautées) : suspension seulement.
+- `by` : compte qui a agi ; absent pour une modification hors de Kura (inconnu).
+- `reasons` : affaiblissements trouvés, liste vide sinon.
+
+Limites :
+
+- Un signal qui ne part pas (destination injoignable) est affiché par la commande, sans bloquer la
+  suspension, la désinstallation ni la modification.
+- Une **tâche planifiée désactivée ou supprimée hors de Kura** (`schtasks /change /disable`,
+  `systemctl disable kura-sync.timer`, `launchctl bootout`) n'est pas repérée : l'agent ne tourne
+  plus. Seule l'absence de ping alerte : garder un délai de grâce court sur le check.
+- Un administrateur qui coupe le réseau avant d'agir, ou modifie aussi `config.known.yaml`, n'est
+  pas signalé : le repérage vise l'action visible et l'erreur de manipulation.
+
 ### Historique des exécutions : `kura-agent history`
 
 `kura-agent status` ne montre que la dernière exécution ; `kura-agent history` résume les
@@ -819,6 +924,10 @@ Dernières exécutions
   prévues (même règle que `last_success`). Les simulations (`--dry-run`) ne sont jamais
   comptées ; les exécutions partielles (`--job`) sont listées avec la mention « partielle »
   mais n'entrent pas dans le taux du poste.
+- **Jobs à fréquence propre** (`every`, `days`) : un soir où le job n'était pas dû (`not_due`)
+  n'entre pas dans ses statistiques et n'est pas cité par `--failures`. Avec `--job`, ce
+  déclenchement n'est ni prévu ni manqué et la liste le marque « PAS DÛ » ; un soir sans aucune
+  exécution (poste éteint) reste manqué, rien ne disant que le job n'y était pas dû.
 - **Plus long trou** : plus grand écart entre deux `last_success` successifs, ou entre le
   dernier et maintenant (« en cours ») ; la dernière réussite d'avant la période sert de départ.
   Avec `--job`, `job_last_success` du job ; avec `--prepare`, les exécutions où la préparation a
@@ -927,7 +1036,11 @@ Le format est défini dans `pkg/pack`, importé par la console : un seul code fa
 1. Prend le verrou `run.lock` du dossier de données (une seule exécution à la fois, code 4
    sinon). Seuls l'agent et les administrateurs peuvent ouvrir ce fichier : un utilisateur ne
    peut pas le tenir pour bloquer les sauvegardes.
-2. Les jobs sans `depends_on_pre_task` démarrent tout de suite, en même temps que la pré-tâche ; ceux
+2. Sauf avec `--job` ou `--all`, ne garde que les jobs dus : un job avec `every` ou `days` qui n'est
+   pas dû ce soir ne tourne pas et figure au bilan en `not_due` (voir
+   [Fréquence et filtre par job](#fréquence-et-filtre-par-job)). Les pré-tâches et les préparations
+   ne tournent que pour les jobs lancés.
+   Les jobs sans `depends_on_pre_task` démarrent tout de suite, en même temps que la pré-tâche ; ceux
    qui en dépendent passent après elle (un report d'Outlook ne retarde donc qu'eux).
    Si un job qui en dépend est lancé : cherche `outlook.exe` dans toutes les sessions et, pour chaque
    session, fait afficher le préavis par l'icône puis fermer Outlook proprement (sinon attend le
@@ -964,8 +1077,10 @@ Le format est défini dans `pkg/pack`, importé par la console : un seul code fa
    exécutions »).
 
 Dans `status.json`, `last_success` n'avance que si **tous** les jobs configurés ont réussi (OK ou
-avertissement) ; un job sauté ou une exécution partielle (`--job`) ne compte pas.
-`job_last_success` donne la dernière réussite de chaque job. `duration_s`, `phases`, `next_run`,
+avertissement), ou n'étaient pas dus et restent à jour ; un job sauté ou une exécution partielle
+(`--job`) ne compte pas. `job_last_success` donne la dernière réussite de chaque job,
+`job_last_result` le résultat de son dernier passage réel et `job_since` la première exécution
+qui l'a vu (point de départ du retard d'un job à fréquence propre qui n'a jamais réussi). `duration_s`, `phases`, `next_run`,
 `suspended_until`, `machine`, `disks` et `warnings` (voir « Webhook générique ») y sont aussi,
 quel que soit `include_machine`, comme dans `history.jsonl`, et
 `guard_s` pour chaque job : la durée du parcours de la source et de la simulation se lit là
@@ -1038,6 +1153,69 @@ toute la passe était à refaire. L'agent lance `aws.exe` avec `AWS_RETRY_MODE=s
 `AWS_MAX_ATTEMPTS=10` : chaque requête est réessayée, avec une pause croissante plafonnée à
 20 s, pendant environ 2 minutes. Au-delà, l'agent relance la commande entière (2 nouvelles
 tentatives à 5 min d'intervalle, voir plus haut).
+
+## Fréquence et filtre par job
+
+Trois clés facultatives d'un job permettent de sauvegarder certains fichiers moins souvent que le
+reste. Cas typique : un .pst d'Outlook de plusieurs Go change chaque jour, `aws s3 sync` le renvoie
+en entier chaque nuit et le bucket en garde 90 versions (Wasabi facture de toute façon chaque
+objet au moins 90 jours). Envoyé une fois par semaine, il n'en reste que 13.
+
+```yaml
+jobs:
+  - id: data
+    source: "E:/"
+    destination: DATA
+    delete: true
+    exclude: ["*.pst", "*$RECYCLE.BIN*"]   # les .pst partent avec le job pst
+
+  - id: pst
+    source: "E:/"
+    destination: PST/E                     # préfixe distinct : chaque --delete reste chez lui
+    delete: true
+    include: ["*.pst"]
+    every: 7d
+    days: [sat, sun]
+    depends_on_pre_task: outlook.exe       # Outlook fermé seulement les soirs où pst est dû
+```
+
+| Clé | Sens |
+| --- | --- |
+| `include` | Seuls les fichiers qui correspondent à un motif sont pris (même syntaxe qu'`exclude`, `*.pst` à toutes les profondeurs, casse ignorée sous Windows) ; `exclude` s'applique ensuite |
+| `every` | Intervalle minimal entre deux passages réussis : `7d`, `30d`, `12h`… Entre 1 h et 90 jours, pas plus court que la planification (24 h en `daily`, 7 jours en `weekly`) |
+| `days` | Jours où le job peut tourner (`mon`…`sun`), compris dans `schedule.days` quand celui-ci est renseigné |
+
+**Quand un job est dû.** La tâche planifiée reste unique : à chaque exécution, un job tourne si le
+jour figure dans `days` (ou s'il n'y en a pas) et si sa dernière réussite est assez ancienne (ou
+s'il n'a jamais réussi). `every` est un **intervalle minimal**, pas un rythme exact : le job peut
+passer plus tard (jour hors `days`, serveur éteint). Un `every` en jours se compte en dates
+locales : réussi samedi 22:47 avec `every: 7d`, le job est dû dès le samedi suivant, même à 22:30.
+Un job en échec, bloqué ou sauté reste dû et retente à la prochaine exécution d'un jour de `days`.
+
+**Lancements manuels.** `run` (tâche planifiée, ou *Sauvegarder maintenant* depuis l'icône) ne
+lance que les jobs dus. `run --job ID` lance le job choisi même s'il n'est pas dû ; `run --all`
+lance tous les jobs. Une réussite ainsi obtenue recale le prochain passage.
+
+**Pas dû, à jour, en retard.** Un job pas dû figure au bilan en `not_due`, avec sa dernière
+réussite et `next_due` (début du prochain jour possible) ; l'icône affiche dans son menu
+« Mails : prochaine sauvegarde sam. 24/10 ». Il ne change ni le code de sortie ni la réussite
+globale tant qu'il est **à jour**. Il ne l'est plus, et l'exécution finit en avertissement sans
+faire avancer `last_success` (donc retard de l'icône et échec healthchecks), quand :
+- son dernier passage réel a échoué (erreur, garde-fou, sauté) ;
+- ou il n'a pas réussi depuis 2 × `every` (8 jours pour `days` seul), compté depuis sa dernière
+  réussite, ou depuis `job_since` s'il n'a jamais réussi. Cas couvert : `days: [sat, sun]` sur un
+  serveur éteint chaque week-end, rattrapé le lundi, qui sinon ne tournerait jamais sans alerte.
+
+**Filtre et garde-fou.** Avec `include`, l'agent passe à `aws` `--exclude "*"`, puis un `--include`
+par motif, puis les `--exclude` du job, puis ceux des liens et jonctions relevés dans la source,
+toujours en dernier : aucun `--include` ne réintroduit un lien. `--delete` ne touche que les
+fichiers du préfixe qui passent ces filtres. Le garde-fou compte les seuls fichiers retenus : un
+job `include: ["*.pst"]` qui ne trouve aucun .pst est bloqué (au moins 1 fichier) et le bucket
+n'est pas vidé. Deux jobs sur la même source doivent avoir des préfixes distincts (refusé sinon) ;
+`validate` signale aussi les fichiers qui partiraient deux fois (un job avec `include`, l'autre
+sans `exclude` de ces motifs). `include` ne s'emploie ni sur une source `${STAGING:<id>}` ni dans
+`prepare` ; ces trois clés sont refusées par un agent plus ancien (mettre à jour l'agent avant la
+configuration).
 
 ## Préparations : archive zip, export de bases, volumes Docker et chiffrement avant les jobs
 
@@ -1747,12 +1925,15 @@ Codes de sortie de `certificate` : 0 ok · 2 signature invalide ou fichier illis
 | Code | Signification |
 | --- | --- |
 | 0 | Tous les jobs OK |
-| 1 | Avertissement (fichiers ignorés car verrouillés, job sauté car Outlook ouvert, fichier verrouillé toléré sans copie ou en retard) |
+| 1 | Avertissement (fichiers ignorés car verrouillés, job sauté car Outlook ouvert, fichier verrouillé toléré sans copie ou en retard, job pas dû mais pas à jour) |
 | 2 | Au moins un job en erreur |
 | 3 | Configuration invalide ou AWS CLI introuvable |
 | 4 | Une exécution est déjà en cours |
 | 5 | Au moins un job bloqué par le garde-fou |
 | 6 | Annulée |
+
+Un job pas dû (`not_due`) ne change pas le code de sortie, sauf s'il n'est pas à jour (dernier
+passage en échec, ou en retard) : l'exécution finit alors en avertissement (code 1).
 
 Un fichier que la CLI signale (« Skipping file … ») alors qu'une exclusion du job l'écarte de
 toute façon ne compte pas : la CLI vérifie l'existence des fichiers avant d'appliquer
@@ -1780,6 +1961,7 @@ C:\ProgramData\Kura\
 ├── staging\                 préparations (archives) le temps d'une exécution, vidée à la fin
 ├── edit\                    éditeur de configuration : verrou, texte vérifié avant installation (administrateurs)
 ├── config.yaml.<date>.bak   versions précédentes de la configuration (20 au plus)
+├── config.known.yaml        dernière configuration installée ou vue par une exécution (repérage d'une modification hors de Kura)
 ├── pending\                 bilans webhook en attente de renvoi
 └── logs\
     ├── config-changes.log   modifications de la configuration (config apply, éditeur de l'icône)
@@ -1801,7 +1983,7 @@ cmd/kura-agent/     ligne de commande (kura-agent.exe, et kura-agentw.exe compil
 pkg/config/         format de configuration (importé par kura-ctl)
 pkg/pack/           paquet .kura chiffré remis par kura-ctl (scellé par kura-ctl, ouvert par import et install), clé de signature Ed25519
 pkg/pra/            certificat de PRA kura-pra v1 : contenu, signature Ed25519, vérification (importé par kura-ctl)
-internal/runner/    orchestration d'une exécution, codes de sortie
+internal/runner/    orchestration d'une exécution, jobs dus ou non (every, days), codes de sortie
 internal/awscli/    commandes aws s3 sync, lecture de leur sortie
 internal/guard/     comptage des sources, seuils du garde-fou
 internal/procs/     recherche et arrêt de processus toutes sessions
@@ -1811,10 +1993,10 @@ internal/machine/   système de la machine pour le bilan (registre, os-release, 
 internal/diskfree/  espace libre et taille d'un volume, racine ou point de montage
 internal/state/     status.json, history.jsonl, locked.json, suspend.json et suspensions.jsonl
 internal/history/   bilan d'une période tiré de history.jsonl : prévues et manquées, taux, trous, durées, jobs, préparations ; texte (text.go) partagé par kura-agent history et l'icône
-internal/report/    bilan vers healthchecks (texte, text.go) ou webhook (JSON, schéma 2), file d'attente pending
+internal/report/    bilan vers healthchecks (texte, text.go) ou webhook (JSON, schéma 3), file d'attente pending ; signaux de désactivation (protection.go, protection_changed)
 internal/ipc/       dialogue run ↔ icône : messages JSON, canal nommé par session
 internal/tray/      icône : modèle d'affichage (portable), interface Win32, fenêtre de détails et son onglet « 30 derniers jours » (details.go portable), éditeur de configuration
-internal/confedit/  modification de la configuration : différences, secrets en clair, copies .bak, champs changés
+internal/confedit/  modification de la configuration : différences, secrets en clair, copies .bak, champs changés, affaiblissements de la protection (weaken.go)
 internal/creds/     coffre de secrets (DPAPI sous Windows, systemd-creds sous Linux, trousseau sous macOS)
 internal/platform/  fonctions dépendantes du système : ce qui est écrit pour chacun, « non pris en charge »
 internal/systemd/   planification Linux : kura-sync.service et kura-sync.timer, secrets du service (ImportCredential ou, avant systemd 254, LoadCredentialEncrypted), systemctl

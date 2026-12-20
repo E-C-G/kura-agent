@@ -19,6 +19,7 @@ import (
 	"github.com/E-C-G/kura-agent/internal/launchd"
 	"github.com/E-C-G/kura-agent/internal/lock"
 	"github.com/E-C-G/kura-agent/internal/paths"
+	"github.com/E-C-G/kura-agent/internal/report"
 	"github.com/E-C-G/kura-agent/internal/schedtask"
 	"github.com/E-C-G/kura-agent/internal/setup"
 	"github.com/E-C-G/kura-agent/internal/systemd"
@@ -40,8 +41,8 @@ type system struct {
 	removeAccount   func(name string) error
 	accountSID      func(name string) (string, error)
 	// validate vérifie le fichier (comme kura-agent validate) et écrit son rapport
-	// dans out ; offline : sans le bucket ni le bilan.
-	validate     func(configFile string, offline bool, out io.Writer) int
+	// dans out.
+	validate     func(configFile string, mode validateMode, out io.Writer) int
 	registerTask func(xml string) error
 	deleteTask   func() error
 	// Windows : tâche \Kura\Restore (restauration depuis l'icône).
@@ -59,11 +60,13 @@ type system struct {
 	sleep     func(time.Duration)
 
 	// Modification de la configuration (config apply, éditeur de l'icône).
-	secureEditDir func(dir string) error             // <données>/edit, réservé aux administrateurs
-	installedExe  func() string                      // exécutable lancé par la planification
-	auditConfig   func(entry string) error           // journal config-changes.log
-	reportConfig  func(*config.Config, string) error // trace au bilan (healthchecks /log)
-	currentUser   func() string                      // compte du processus (élévation)
+	secureEditDir func(dir string) error   // <données>/edit, réservé aux administrateurs
+	installedExe  func() string            // exécutable lancé par la planification
+	auditConfig   func(entry string) error // journal config-changes.log
+	// reportConfig : signal à la destination du bilan d'une configuration (EVO-31) :
+	// healthchecks /fail ou /log, webhook protection_changed.
+	reportConfig func(*config.Config, report.ProtectionEvent) error
+	currentUser  func() string // compte du processus (élévation)
 
 	// Linux : compte de service, timer systemd à la place de la tâche Windows,
 	// exécutable copié dans /usr/local/bin.
@@ -122,7 +125,7 @@ func realSystem() system {
 		secureEditDir: secureEditDir,
 		installedExe:  installedExe,
 		auditConfig:   appendAudit(paths.LogsDir()),
-		reportConfig:  reportConfigChange,
+		reportConfig:  signalProtection,
 		currentUser:   sessionUser,
 		vault:         vault(),
 		dataDir:       paths.DataDir(),
@@ -459,7 +462,7 @@ func install(sys system, opt installOptions) int {
 			return fail(exitInstallFailed, "%v", err)
 		}
 		fmt.Fprintln(out, "\nVérification (validate) :")
-		code := sys.validate(candidate, false, out)
+		code := sys.validate(candidate, validateFull, out)
 		cleanup()
 		if code != 0 {
 			name := schedtask.Name
@@ -473,10 +476,12 @@ func install(sys system, opt installOptions) int {
 		fmt.Fprintln(out)
 	}
 
+	prevData, _ := os.ReadFile(sys.configFile)
 	backup, err := installConfigData(cfgData, cfgPath, sys.configFile, sys.now())
 	if err != nil {
 		return fail(exitInstallFailed, "copie de la configuration : %v", err)
 	}
+	signalInstallChange(sys, prevData, cfgData, cfg, backup)
 	if backup != "" {
 		step("configuration installée dans %s (ancienne version : %s)", sys.configFile, filepath.Base(backup))
 		if err := confedit.Prune(sys.configFile, confedit.KeepBackups); err != nil {
@@ -768,6 +773,30 @@ func describeSchedule(s config.Schedule) string {
 	return b.String()
 }
 
+// signalInstallChange : install qui remplace une configuration différente le
+// signale comme config apply (EVO-31), et garde la copie de référence.
+func signalInstallChange(sys system, prev, data []byte, cfg *config.Config, backup string) {
+	if err := writeKnownConfig(knownConfigFile(sys), data); err != nil {
+		fmt.Fprintf(sys.out, "Attention : copie de référence de la configuration non écrite : %v\n", err)
+	}
+	if len(prev) == 0 || bytes.Equal(prev, data) {
+		return
+	}
+	old, _ := config.Parse(prev, config.LoadOptions{StagingDir: paths.StagingDir()})
+	added, removed := confedit.Stats(confedit.Diff(string(prev), string(data)))
+	sum := fmt.Sprintf("configuration remplacée par install, par %s (+%d −%d lignes", orUnknown(sessionUserOf(sys)), added, removed)
+	if backup != "" {
+		sum += " ; copie " + filepath.Base(backup)
+	}
+	sum += ")"
+	ev := report.ProtectionEvent{Change: report.ChangeConfig, By: sessionUserOf(sys), At: sys.now(), Summary: sum}
+	for _, d := range configEvents(old, cfg, ev) {
+		if err := sys.reportConfig(d.cfg, d.ev); err != nil {
+			fmt.Fprintf(sys.out, "Attention : signal non envoyé à la destination du bilan : %v\n", err)
+		}
+	}
+}
+
 func cmdUninstall(args []string) int {
 	fs := flag.NewFlagSet("uninstall", flag.ContinueOnError)
 	purge := fs.Bool("purge", false, "supprimer aussi "+paths.DataDir()+" (configuration, secrets, journaux)")
@@ -798,6 +827,16 @@ func uninstall(sys system, purge bool) int {
 			release()
 		}
 	}()
+
+	// Signal d'abord (EVO-31), tant que la configuration et le coffre sont là ; une
+	// destination injoignable n'empêche pas la désinstallation.
+	if cfg, err := config.Load(sys.configFile, config.LoadOptions{StagingDir: paths.StagingDir()}); err == nil {
+		if err := sys.reportConfig(cfg, uninstallEvent(sessionUserOf(sys), purge, sys.now())); err != nil {
+			step("signal de désinstallation non envoyé à la destination du bilan : %v", err)
+		} else if cfg.Notify.Report != nil {
+			step("désinstallation signalée à la destination du bilan (%s)", cfg.Notify.Report.Type)
+		}
+	}
 
 	var errs []error
 	if err := sys.removeAutostart(); err != nil {

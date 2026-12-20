@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"strings"
+	"time"
 	u16 "unicode/utf16"
 
 	"github.com/E-C-G/kura-agent/pkg/config"
@@ -32,6 +33,21 @@ type EditOptions struct {
 	Notify func(summary string)
 	// Lock : un seul éditeur ouvert ; ErrEditorOpen si un autre l'est déjà.
 	Lock func() (release func(), err error)
+
+	// Aides (nil : bouton absent).
+	// Jobs : identifiants des jobs du texte, pour choisir celui à simuler.
+	Jobs func(text []byte) []string
+	// Simulate simule un job avec le texte en cours (rien n'est écrit) ; rapport
+	// dans out, ligne de bilan rendue.
+	Simulate func(text []byte, jobID string, out io.Writer) (string, error)
+	// Failed : fichiers en échec à la dernière sauvegarde, et l'heure de celle-ci.
+	Failed func(text []byte) ([]FailedFile, time.Time)
+}
+
+// FailedFile : fichier en échec à la dernière sauvegarde, et le motif d'exclusion
+// qui l'écarterait (Problem si aucun motif n'est possible).
+type FailedFile struct {
+	Job, Path, Pattern, Problem string
 }
 
 // EditRequest : demande d'application faite par l'éditeur.

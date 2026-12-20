@@ -4,6 +4,7 @@ package main
 
 import (
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"github.com/E-C-G/kura-agent/internal/creds"
 	"github.com/E-C-G/kura-agent/internal/ipc"
 	"github.com/E-C-G/kura-agent/internal/lock"
+	"github.com/E-C-G/kura-agent/internal/paths"
 	"github.com/E-C-G/kura-agent/internal/procs"
 	"github.com/E-C-G/kura-agent/internal/secdir"
 	"github.com/E-C-G/kura-agent/internal/setup"
@@ -43,6 +45,13 @@ func cmdConfigEdit(args []string) int {
 		Check:       checkConfigText,
 		Plan:        planConfigChange,
 		Notify:      notifySessionTray,
+		Jobs:        configJobs,
+		Simulate: func(text []byte, jobID string, out io.Writer) (string, error) {
+			return simulateJob(realSimDeps(), text, jobID, out)
+		},
+		Failed: func(text []byte) ([]tray.FailedFile, time.Time) {
+			return failedFiles(paths.StatusFile(), text, true)
+		},
 		Lock: func() (func(), error) {
 			if err := setup.CheckAdmin(); err != nil {
 				return nil, err

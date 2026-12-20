@@ -373,8 +373,14 @@ func TestSkippedExcludedFilesAreNotAWarning(t *testing.T) {
 	b.aws.behave["DATA"] = func(dry bool, n int) (string, int) {
 		return "warning: Skipping file " + filepath.Join(b.data, "Compta", "verrou.xlsx") + ". File/Directory is not readable.\n", 2
 	}
-	if st := b.run(context.Background(), Options{}); st.ExitCode != ExitWarning {
+	st = b.run(context.Background(), Options{})
+	if st.ExitCode != ExitWarning {
 		t.Fatalf("fichier verrouillé : code %d", st.ExitCode)
+	}
+	// Le fichier est nommé dans status.json : l'éditeur propose de l'exclure.
+	j = b.job(st, "data")
+	if want := filepath.Join(b.data, "Compta", "verrou.xlsx"); len(j.FailedFiles) != 1 || j.FailedFiles[0] != want || j.FailedTotal != 1 {
+		t.Fatalf("fichiers en échec : %q (%d)", j.FailedFiles, j.FailedTotal)
 	}
 }
 
@@ -746,6 +752,7 @@ func (b *bench) runWith(ctx context.Context, opt Options, rep *fakeReporter) sta
 		HistoryFile: filepath.Join(b.dir, "history.jsonl"),
 		RunsDir:     filepath.Join(b.dir, "logs", "runs"),
 		Sleep:       func(ctx context.Context, d time.Duration) error { return ctx.Err() },
+		Now:         b.now,
 	})
 	if err != nil {
 		b.t.Fatal(err)
@@ -908,5 +915,20 @@ func TestLinkAppearingDuringSyncIsQuarantined(t *testing.T) {
 	}
 	if len(b.quarantined) != 1 || b.quarantined[0] != "C/alice/Outlook/j" {
 		t.Fatalf("quarantaine : %v", b.quarantined)
+	}
+}
+
+// EVO-31 : un avertissement noté avant l'exécution (configuration modifiée hors de
+// Kura) arrive dans le bilan et status.json, sans changer le résultat.
+func TestOptionWarningsReachReport(t *testing.T) {
+	b := newBench(t)
+	w := "configuration modifiée hors de Kura (+1 −0 lignes)"
+	st := b.run(context.Background(), Options{Warnings: []string{w}})
+	if st.ExitCode != ExitOK || len(st.Warnings) == 0 || st.Warnings[len(st.Warnings)-1] != w {
+		t.Fatalf("code %d, avertissements %q", st.ExitCode, st.Warnings)
+	}
+	saved, err := state.Read(filepath.Join(b.dir, "status.json"))
+	if err != nil || saved == nil || len(saved.Warnings) == 0 || saved.Warnings[len(saved.Warnings)-1] != w {
+		t.Fatalf("status.json : %+v, %v", saved, err)
 	}
 }

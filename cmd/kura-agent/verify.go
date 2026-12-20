@@ -399,7 +399,8 @@ func printVerifyStatus(w io.Writer, file string, cfg *config.Config) {
 	}
 }
 
-// installedConfig : configuration installée, pour status ; nil si illisible.
+// installedConfig : configuration installée, pour status et les signaux de
+// désactivation (EVO-31) ; nil si illisible.
 func installedConfig() *config.Config {
 	cfg, err := config.Load(paths.ConfigFile(), config.LoadOptions{StagingDir: paths.StagingDir()})
 	if err != nil {

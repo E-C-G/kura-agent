@@ -107,3 +107,8 @@ func SuspendFile() string { return filepath.Join(DataDir(), "suspend.json") }
 // StagingDir : zone de préparation (exports, archives) remplie avant les jobs et vidée
 // à la fin de chaque exécution ; réservée à l'agent.
 func StagingDir() string { return filepath.Join(DataDir(), "staging") }
+
+// KnownConfigFile : copie de la dernière configuration installée par install ou
+// config apply, ou vue par une exécution ; une configuration qui en diffère a été
+// modifiée hors de Kura (EVO-31).
+func KnownConfigFile() string { return filepath.Join(DataDir(), "config.known.yaml") }

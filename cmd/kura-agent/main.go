@@ -51,7 +51,7 @@ var (
 const usage = `kura-agent — sauvegarde planifiée vers Wasabi
 
 Usage :
-  kura-agent run      [--config FICHIER] [--job ID]... [--dry-run] [--force-deletes --job ID] [--quiet] [--scheduled [--catch-up]]
+  kura-agent run      [--config FICHIER] [--job ID]... [--all] [--dry-run] [--force-deletes --job ID] [--quiet] [--scheduled [--catch-up]]
   kura-agent validate [--config FICHIER] [--offline]
   kura-agent status   [--json]
   kura-agent history  [--days N | --since AAAA-MM-JJ] [--job ID | --prepare ID] [--failures] [--runs N|all] [--json]
@@ -98,8 +98,10 @@ Commandes :
                gardée (config.yaml.<date>.bak, 20 au plus), planification refaite si
                besoin ; rien ne change en cas d'échec ; console d'administration.
                edit : éditeur de l'icône (Windows), lancé après l'invite UAC
-  uninstall    retire la tâche, le compte et l'exécutable ; --purge efface aussi les données
-  suspend      suspend la planification (ex. 1h, tomorrow = demain 08:00) ; off pour reprendre
+  uninstall    retire la tâche, le compte et l'exécutable ; --purge efface aussi les données ;
+               signalé en alerte à la destination du bilan
+  suspend      suspend la planification (ex. 1h, tomorrow = demain 08:00) ; off pour reprendre ;
+               signalé à la destination du bilan (alerte si une exécution planifiée est sautée)
   tray         icône de la barre de notification (kura-agentw.exe, lancée à l'ouverture de session)
   self-update  installe la dernière version publiée sur GitHub, attestation de release
                vérifiée, en gardant la précédente (--rollback la remet) ; console
@@ -200,6 +202,7 @@ func cmdRun(args []string) int {
 	cfgPath := fs.String("config", paths.ConfigFile(), "fichier de configuration")
 	var jobs multiFlag
 	fs.Var(&jobs, "job", "n'exécuter que ce job (répétable, ou liste séparée par des virgules)")
+	all := fs.Bool("all", false, "lancer tous les jobs, y compris ceux qui ne sont pas dus (every, days)")
 	dryRun := fs.Bool("dry-run", false, "simulation : rien n'est copié ni supprimé, Outlook n'est pas fermé")
 	force := fs.Bool("force-deletes", false, "lever les plafonds de suppressions du garde-fou (avec --job)")
 	quiet := fs.Bool("quiet", false, "ne pas recopier le journal à l'écran")
@@ -228,6 +231,10 @@ func cmdRun(args []string) int {
 		time.Sleep(catchUpDelay)
 	}
 
+	if *all && len(jobs) > 0 {
+		fmt.Fprintln(os.Stderr, "--all et --job s'excluent : --job lance déjà le job choisi, qu'il soit dû ou non")
+		return runner.ExitConfig
+	}
 	if *force && len(jobs) != 1 {
 		fmt.Fprintln(os.Stderr, "--force-deletes exige un seul --job : on ne lève le garde-fou que pour le job vérifié")
 		return runner.ExitConfig
@@ -326,9 +333,17 @@ func cmdRun(args []string) int {
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "bilan désactivé pour cette exécution :", err)
 	}
+	// Configuration installée modifiée hors de Kura depuis la dernière fois (EVO-31) :
+	// signalée avant la sauvegarde, et reprise dans les avertissements du bilan.
+	var warnings []string
+	if !*dryRun && samePath(*cfgPath, paths.ConfigFile()) {
+		if w := checkOutsideChange(*cfgPath, cfg); w != "" {
+			warnings = append(warnings, w)
+		}
+	}
 	// Système de la machine, pour le bilan : une valeur illisible est omise.
 	awsLine, _ := awsinstall.Version(aws)
-	st, err := runner.Run(ctx, cfg, runner.Options{JobIDs: jobs, DryRun: *dryRun, ForceDeletes: *force}, runner.Deps{
+	st, err := runner.Run(ctx, cfg, runner.Options{JobIDs: jobs, All: *all, DryRun: *dryRun, ForceDeletes: *force, Warnings: warnings}, runner.Deps{
 		Exec:        execx.System{},
 		Procs:       procs.System(),
 		AWSCLI:      aws,
@@ -445,12 +460,26 @@ func cmdValidate(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return runner.ExitConfig
 	}
-	return runValidate(*cfgPath, *offline, os.Stdout)
+	mode := validateFull
+	if *offline {
+		mode = validateOffline
+	}
+	return runValidate(*cfgPath, mode, os.Stdout)
 }
 
+// validateMode : ce que validate teste hors de la machine.
+type validateMode int
+
+const (
+	validateFull    validateMode = iota // bucket et bilan (signal de test healthchecks)
+	validateNoPing                      // bucket testé ; bilan : secrets résolus, rien d'envoyé
+	validateOffline                     // ni bucket ni envoi (--offline)
+)
+
 // runValidate vérifie la configuration du fichier path et écrit une ligne OK / ÉCHEC
-// par point dans out. offline : sans accès au bucket ni envoi au bilan.
-func runValidate(path string, offline bool, out io.Writer) int {
+// par point dans out.
+func runValidate(path string, mode validateMode, out io.Writer) int {
+	offline := mode == validateOffline
 	printf := func(format string, a ...any) { fmt.Fprintf(out, format, a...) }
 	ok := true
 	check := func(label string, err error) {
@@ -559,7 +588,7 @@ func runValidate(path string, offline bool, out io.Writer) int {
 	}
 	if r := cfg.Notify.Report; r != nil {
 		label := "bilan : " + r.Type
-		if offline {
+		if mode != validateFull {
 			_, err := report.New(r, vault(), reportOptions(cfg))
 			check(label+" (secrets résolus, pas d'envoi)", err)
 		} else {
@@ -723,6 +752,7 @@ func printDockerPaused(w io.Writer, file string) {
 var resultLabel = map[string]string{
 	state.ResultOK: "OK", state.ResultWarning: "avertissement", state.ResultError: "erreur",
 	state.ResultGuard: "bloqué par le garde-fou", state.ResultCancelled: "annulé", state.ResultSkipped: "sauté",
+	state.ResultNotDue: "pas dû",
 }
 
 func label(r string) string {
@@ -816,6 +846,10 @@ func printSummary(w io.Writer, st *state.Status) {
 		fmt.Fprintln(w)
 	}
 	for _, j := range st.Jobs {
+		if j.Result == state.ResultNotDue {
+			fmt.Fprintf(w, "  job %-10s %-24s %s\n", j.ID, label(j.Result), strings.TrimPrefix(j.Message, "pas dû : "))
+			continue
+		}
 		fmt.Fprintf(w, "  job %-10s %-24s envois %d · suppressions %d · %.0f s", j.ID, label(j.Result), j.Uploaded, j.Deleted, j.DurationS)
 		if j.Attempts > 1 {
 			fmt.Fprintf(w, " · %d tentatives", j.Attempts)

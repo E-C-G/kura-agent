@@ -18,10 +18,13 @@ const (
 	ResultError     = "error"
 	ResultGuard     = "guard"
 	ResultCancelled = "cancelled"
+	// ResultNotDue : job à fréquence propre (every, days) pas dû à cette exécution. Ni
+	// sauté ni en échec : il ne compte pas dans le résultat global (code de sortie 0).
+	ResultNotDue = "not_due"
 )
 
 var severity = map[string]int{
-	ResultOK: 0, ResultSkipped: 1, ResultWarning: 1, ResultError: 2, ResultGuard: 3, ResultCancelled: 4,
+	ResultOK: 0, ResultNotDue: 0, ResultSkipped: 1, ResultWarning: 1, ResultError: 2, ResultGuard: 3, ResultCancelled: 4,
 }
 
 // Worst renvoie le résultat le plus grave.
@@ -48,6 +51,12 @@ type Status struct {
 	LastSuccess *time.Time `json:"last_success,omitempty"` // tous les jobs configurés réussis
 	// JobLastSuccess : dernière synchronisation réussie (ok ou avertissement) de chaque job.
 	JobLastSuccess map[string]time.Time `json:"job_last_success,omitempty"`
+	// JobLastResult : résultat du dernier passage réel de chaque job (jamais not_due) ;
+	// dit si un job pas dû à cette exécution est à jour.
+	JobLastResult map[string]string `json:"job_last_result,omitempty"`
+	// JobSince : première exécution où chaque job a figuré dans la configuration ; point
+	// de départ du retard d'un job à fréquence propre qui n'a jamais réussi.
+	JobSince map[string]time.Time `json:"job_since,omitempty"`
 	// PrepareLastSize : taille du dernier résultat réussi de chaque préparation, pour
 	// vérifier l'espace libre avant la suivante (export de base : +20 %).
 	PrepareLastSize map[string]int64 `json:"prepare_last_size,omitempty"`
@@ -169,6 +178,13 @@ type JobStatus struct {
 	// simulation et seuils du garde-fou), toutes tentatives comprises.
 	GuardS  float64 `json:"guard_s,omitempty"`
 	Message string  `json:"message,omitempty"`
+	// NextDue : début du prochain jour où un job pas dû le sera (result: not_due).
+	NextDue *time.Time `json:"next_due,omitempty"`
+	// FailedFiles : fichiers en échec ou ignorés (verrouillés, illisibles) au dernier
+	// passage réel, 50 au plus ; FailedTotal les compte tous. L'éditeur de
+	// configuration propose de les exclure.
+	FailedFiles []string `json:"failed_files,omitempty"`
+	FailedTotal int      `json:"failed_total,omitempty"`
 }
 
 // WriteAtomic écrit v en JSON dans path sans jamais laisser un fichier à moitié écrit :

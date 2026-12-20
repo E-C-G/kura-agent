@@ -37,6 +37,16 @@ func SyncArgs(p config.Profile, j config.Job, dryRun bool) []string {
 	// v2 envoie la somme de contrôle en fin de requête (trailer), que Wasabi ne lit pas ;
 	// les envois en plusieurs parties (fichiers de plus de 8 Mo) échouaient en
 	// « Checksum Type mismatch … expected crc32, actual null ».
+	// La CLI applique ses filtres dans l'ordre, le dernier qui correspond l'emporte, et
+	// prend tout par défaut. Avec include : tout écarter, reprendre les motifs voulus,
+	// puis les exclusions du job ; les liens relevés par le runner sont à la fin de
+	// j.Exclude, donc toujours en dernier : aucun --include ne réintroduit un lien.
+	if len(j.Include) > 0 {
+		args = append(args, "--exclude", "*")
+		for _, in := range j.Include {
+			args = append(args, "--include", in)
+		}
+	}
 	for _, e := range j.Exclude {
 		args = append(args, "--exclude", e)
 	}
@@ -125,6 +135,11 @@ type Counts struct {
 	Locked []LockedFile
 	// FailedOther : transferts en échec pour une autre raison (refus du bucket, réseau…).
 	FailedOther int
+	// Problems : chemins locaux en échec (« upload failed ») ou ignorés hors exclusions
+	// (« warning: Skipping file », fichier verrouillé ou illisible), sans doublon, au
+	// plus MaxProblems ; ProblemsTotal les compte tous.
+	Problems      []string
+	ProblemsTotal int
 }
 
 // LockedFile est un fichier que la CLI n'a pas pu ouvrir.
@@ -162,6 +177,9 @@ func IsLocalOpenError(msg string) bool {
 	return false
 }
 
+// MaxProblems : chemins en échec gardés par job (status.json, éditeur de configuration).
+const MaxProblems = 50
+
 // Counter compte les opérations au fil de la sortie et la recopie dans un io.Writer.
 // Il est sûr pour un usage concurrent (stdout et stderr écrits en parallèle).
 type Counter struct {
@@ -173,8 +191,9 @@ type Counter struct {
 	Excluded func(path string) bool
 	// Linked, appelé pour chaque fichier envoyé, dit s'il est passé par un lien ou une
 	// jonction de la source, et lequel (nil : pas de contrôle).
-	Linked func(local string) (string, bool)
-	linked map[string]bool
+	Linked   func(local string) (string, bool)
+	linked   map[string]bool
+	problems map[string]bool
 }
 
 // NewCounter recopie tout ce qu'il reçoit dans out (le journal du job).
@@ -238,9 +257,13 @@ func (c *Counter) countLine(line string) {
 			if strings.HasSuffix(strings.ToLower(strings.TrimRight(l, ". ")), "not readable") {
 				c.counts.Locked = append(c.counts.Locked, LockedFile{Path: path, Skipped: true})
 			}
+			c.problem(path)
 		}
 	case strings.HasPrefix(l, "upload failed:"):
 		path, msg := failedUpload(l)
+		if strings.Contains(l, " to s3://") {
+			c.problem(path)
+		}
 		if IsLocalOpenError(msg) {
 			c.counts.Locked = append(c.counts.Locked, LockedFile{Path: path})
 		} else {
@@ -318,6 +341,24 @@ func relPath(source, local string, windows bool) (string, bool) {
 	return rest, rest != ""
 }
 
+// problem retient un chemin en échec (une fois, MaxProblems au plus).
+func (c *Counter) problem(path string) {
+	if path == "" {
+		return
+	}
+	if c.problems == nil {
+		c.problems = map[string]bool{}
+	}
+	if c.problems[path] {
+		return
+	}
+	c.problems[path] = true
+	c.counts.ProblemsTotal++
+	if len(c.counts.Problems) < MaxProblems {
+		c.counts.Problems = append(c.counts.Problems, path)
+	}
+}
+
 // uploadedPath extrait le chemin local de « upload: <chemin> to s3://… ».
 func uploadedPath(l string) string {
 	rest := strings.TrimSpace(l[len("upload:"):])
@@ -343,6 +384,27 @@ func skippedPath(l string) string {
 // ailleurs, chemins Unix tels quels.
 func ExcludeMatcher(source string, patterns []string) func(string) bool {
 	return excludeMatcher(source, patterns, runtime.GOOS == "windows")
+}
+
+// FilterMatcher dit si un chemin local est écarté par les filtres d'un job : hors des
+// motifs include (quand il y en a), ou pris par un motif exclude.
+func FilterMatcher(source string, include, exclude []string) func(string) bool {
+	return filterMatcher(source, include, exclude, runtime.GOOS == "windows")
+}
+
+func filterMatcher(source string, include, exclude []string, windows bool) func(string) bool {
+	excluded := excludeMatcher(source, exclude, windows)
+	if len(include) == 0 {
+		return excluded
+	}
+	included := excludeMatcher(source, include, windows)
+	return func(path string) bool { return !included(path) || excluded(path) }
+}
+
+// ExcludeMatcherFor : comme ExcludeMatcher, pour les chemins d'un système donné
+// (Windows : casse et sens des barres ignorés), quel que soit celui qui exécute.
+func ExcludeMatcherFor(source string, patterns []string, windows bool) func(string) bool {
+	return excludeMatcher(source, patterns, windows)
 }
 
 func excludeMatcher(source string, patterns []string, windows bool) func(string) bool {

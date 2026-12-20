@@ -62,7 +62,7 @@ func (e *Every) UnmarshalYAML(n *yaml.Node) error {
 		*e = Every{Off: true, Raw: s}
 		return nil
 	}
-	d, err := parseDuration(t)
+	d, err := ParseDuration(t)
 	if err != nil {
 		return fmt.Errorf("ligne %d : intervalle invalide %q (ex. 7d, 30d, ou off)", n.Line, s)
 	}

@@ -1,6 +1,7 @@
 package awscli
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -66,7 +67,7 @@ func TestCounterCountsAcrossChunks(t *testing.T) {
 	}
 	got := c.Counts()
 	if !reflect.DeepEqual(got, Counts{Uploaded: 2, Deleted: 2, Skipped: 1,
-		Locked: []LockedFile{{Path: `E:\locked.pst`, Skipped: true}}}) {
+		Locked: []LockedFile{{Path: `E:\locked.pst`, Skipped: true}}, Problems: []string{`E:\locked.pst`}, ProblemsTotal: 1}) {
 		t.Errorf("comptes = %+v", got)
 	}
 	if sink.String() != strings.Join(chunks, "") {
@@ -267,5 +268,71 @@ func TestExcludeMatcherDriveRootDoubleSlash(t *testing.T) {
 	c.Write([]byte(out))
 	if got := c.Counts(); got.Skipped != 0 || got.SkippedExcluded != 3 || len(got.Locked) != 0 {
 		t.Errorf("comptes : %+v", got)
+	}
+}
+
+// include : tout écarter, reprendre les motifs, puis les exclusions du job et, en
+// dernier, celles des liens (ajoutées à la fin de j.Exclude par le runner).
+func TestSyncArgsInclude(t *testing.T) {
+	pst := config.Job{
+		ID: "pst", Source: "E:/", Destination: "PST/E", Delete: true,
+		Include: []string{"*.pst", "*.ost"},
+		Exclude: []string{"*$RECYCLE.BIN*", "a/j", "a/j/*"},
+	}
+	got := strings.Join(SyncArgs(profile, pst, false), " ")
+	want := "--exclude * --include *.pst --include *.ost --exclude *$RECYCLE.BIN* --exclude a/j --exclude a/j/* --delete"
+	if !strings.HasSuffix(got, want) {
+		t.Errorf("filtres :\n reçu   %s\n attendu …%s", got, want)
+	}
+	// Sans include : aucun --exclude * ajouté.
+	pst.Include = nil
+	if got := strings.Join(SyncArgs(profile, pst, false), " "); strings.Contains(got, "--exclude * ") || strings.Contains(got, "--include") {
+		t.Errorf("sans include, filtres inchangés attendus : %s", got)
+	}
+}
+
+func TestFilterMatcher(t *testing.T) {
+	m := filterMatcher("E:/", []string{"*.pst"}, []string{"*$RECYCLE.BIN*"}, true)
+	for path, want := range map[string]bool{
+		`E:\ACME - Alice Martin.pst`:     false,
+		`E:\archives\2024\old.PST`:       false,
+		`E:\compta\bilan.xlsx`:           true, // hors include
+		`E:\$RECYCLE.BIN\S-1-5\mail.pst`: true, // exclu
+	} {
+		if got := m(path); got != want {
+			t.Errorf("%s : écarté=%v, attendu %v", path, got, want)
+		}
+	}
+	if filterMatcher("E:/", nil, nil, true)(`E:\x`) {
+		t.Error("sans filtre, rien n'est écarté")
+	}
+}
+
+// Fichiers en échec relevés : « upload failed » et fichiers ignorés hors exclusions,
+// sans doublon (nouvelle tentative), bornés à MaxProblems.
+func TestCounterProblems(t *testing.T) {
+	out := `upload: D:\Developpement\a.txt to s3://poste-eric/D/Developpement/a.txt
+upload failed: D:\Developpement\MOD1\outils\bin\ericbatd.log to s3://poste-eric/D/Developpement/MOD1/outils/bin/ericbatd.log AWS_ERROR_NO_PERMISSION: Attempt to perform operation failed (Permission denied).
+warning: Skipping file D:\Developpement\x\.venv\lib64. File does not exist.
+warning: Skipping file D:\Developpement\verrou.pst. File/Directory is not readable.
+upload failed: D:\Developpement\MOD1\outils\bin\ericbatd.log to s3://poste-eric/D/Developpement/MOD1/outils/bin/ericbatd.log AWS_ERROR_NO_PERMISSION
+upload failed: connection reset
+`
+	c := NewCounter(nil)
+	c.Excluded = func(p string) bool { return strings.Contains(p, `\.venv\`) }
+	c.Write([]byte(out))
+	got := c.Counts()
+	want := []string{`D:\Developpement\MOD1\outils\bin\ericbatd.log`, `D:\Developpement\verrou.pst`}
+	if !reflect.DeepEqual(got.Problems, want) || got.ProblemsTotal != 2 {
+		t.Fatalf("problèmes : %q (%d)", got.Problems, got.ProblemsTotal)
+	}
+
+	var b strings.Builder
+	for i := 0; i < MaxProblems+7; i++ {
+		fmt.Fprintf(&b, "upload failed: /src/f%d to s3://b/k%d boom\n", i, i)
+	}
+	many := CountLines(strings.NewReader(b.String()))
+	if len(many.Problems) != MaxProblems || many.ProblemsTotal != MaxProblems+7 {
+		t.Fatalf("plafond : %d gardés, %d au total", len(many.Problems), many.ProblemsTotal)
 	}
 }
