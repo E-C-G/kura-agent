@@ -148,7 +148,7 @@ Essais contre de vrais services, sautés sans leurs variables (lancés par la CI
 - README mis à jour avec le code (voir plus haut) ; l'aide de `kura-agent help` est dans `cmd/kura-agent/main.go`.
 - Licences tierces : aucun fichier de licences tierces dans le dépôt pour l'instant
   (`packaging/deb/copyright` ne cite que le projet).
-- Toolchain : `go 1.27.0` et `toolchain go1.27.x` dans `go.mod` ; la ligne `toolchain` suit le
+- Toolchain : `go 1.27.3` (minimum exigé par sigstore-go 1.4.2) et `toolchain go1.27.x` dans `go.mod` ; la ligne `toolchain` suit le
   dernier correctif de sécurité de Go (commit `deps:` dédié). `govulncheck` doit passer (CI et release).
 
 ## Publication
