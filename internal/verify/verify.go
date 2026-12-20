@@ -35,7 +35,7 @@ const (
 	ExitOK        = 0 // test réussi
 	ExitPartial   = 1 // contrôle impossible, plafond atteint, résultat ancien
 	ExitFailed    = 2 // fichier illisible, empreinte différente, contrôle de préparation en échec
-	ExitConfig    = 3 // configuration invalide, outil introuvable, clé absente
+	ExitConfig    = 3 // configuration invalide, outil introuvable, clé absente, quarantaine illisible
 	ExitRefused   = 4 // sauvegarde ou restauration en cours, droits, espace disque
 	ExitBucket    = 5 // bucket injoignable ou clé refusée
 	ExitCancelled = 6 // annulé
@@ -205,21 +205,27 @@ type Deps struct {
 	ResultFile  string // verify.json ; vide : non écrit
 	HistoryFile string // verifications.jsonl ; vide : non écrit
 	// Status : dernier état de la sauvegarde (dernière réussite, par job) ; nil : inconnu.
-	Status     *state.Status
-	Quarantine []state.QuarantineEntry
-	FreeSpace  func(dir string) (uint64, error)
-	EnsureDir  func(dir string) error // dossier réservé à l'agent (défaut prepare.EnsurePrivateDir)
-	Exec       prepare.Runner         // outils de contrôle (pg_restore, 7z, sqlcmd, gpg)
-	Secret     func(ref string) (string, error)
-	Reporter   Reporter
-	Now        func() time.Time
-	Rand       *rand.Rand
-	Workers    int
-	Out        io.Writer // console ; nil : rien
-	FoldCase   bool
-	Windows    bool
-	Tools      map[string]string
-	ConfigSHA  string
+	// StatusErr : status.json présent mais illisible ; la fraîcheur des résultats de
+	// préparation ne se vérifie pas, leurs jobs finissent partiels.
+	Status    *state.Status
+	StatusErr error
+	// Quarantine : préfixes en quarantaine. QuarantineErr : quarantaine illisible ; le
+	// test est refusé avant toute lecture du bucket, comme restore.
+	Quarantine    []state.QuarantineEntry
+	QuarantineErr error
+	FreeSpace     func(dir string) (uint64, error)
+	EnsureDir     func(dir string) error // dossier réservé à l'agent (défaut prepare.EnsurePrivateDir)
+	Exec          prepare.Runner         // outils de contrôle (pg_restore, 7z, sqlcmd, gpg)
+	Secret        func(ref string) (string, error)
+	Reporter      Reporter
+	Now           func() time.Time
+	Rand          *rand.Rand
+	Workers       int
+	Out           io.Writer // console ; nil : rien
+	FoldCase      bool
+	Windows       bool
+	Tools         map[string]string
+	ConfigSHA     string
 	// Certify signe et garde le certificat de PRA d'un test réussi ou partiel (EVO-22) ;
 	// nil : certificat refusé (clé de signature indisponible).
 	Certify func(r Result) (*CertificateRef, error)
@@ -425,6 +431,11 @@ func (t *test) run(ctx context.Context) {
 		if err := Clean(d.WorkDir); err != nil {
 			t.logf("copies d'un test précédent non effacées : %v", err)
 		}
+	}
+	if d.QuarantineErr != nil {
+		t.logf("quarantaine illisible : %v", d.QuarantineErr)
+		t.fail(ExitConfig, "quarantaine illisible : la corriger avant le test (détail dans verify.log)")
+		return
 	}
 	b, err := d.Bucket()
 	if err != nil {

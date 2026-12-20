@@ -206,14 +206,15 @@ func runVerify(args []string, stdout, stderr io.Writer, d verifyDeps) int {
 
 // doVerify fait un test ; le verrou est déjà pris (verify, ou run qui le lance).
 func doVerify(ctx context.Context, cfg *config.Config, data []byte, opt verify.Options, d verifyDeps, out, stderr io.Writer) (verify.Result, error) {
-	st, err := state.Read(d.statusFile)
-	if err != nil {
-		fmt.Fprintln(stderr, "état de la sauvegarde illisible :", err)
+	st, stErr := state.Read(d.statusFile)
+	if stErr != nil {
+		fmt.Fprintln(stderr, "état de la sauvegarde illisible :", stErr)
 	}
 	var q []state.QuarantineEntry
+	var qErr error
 	if d.quarantine != nil {
-		if q, err = d.quarantine(); err != nil {
-			fmt.Fprintln(stderr, "quarantaine illisible :", err)
+		if q, qErr = d.quarantine(); qErr != nil {
+			fmt.Fprintln(stderr, "quarantaine illisible :", qErr)
 		}
 	}
 	var rep verify.Reporter
@@ -226,23 +227,25 @@ func doVerify(ctx context.Context, cfg *config.Config, data []byte, opt verify.O
 		}
 	}
 	deps := verify.Deps{
-		Bucket:      func() (verify.Bucket, error) { return d.bucket(cfg) },
-		WorkDir:     d.workDir,
-		LogsDir:     d.logsDir,
-		Status:      st,
-		Quarantine:  q,
-		FreeSpace:   d.freeSpace,
-		EnsureDir:   d.ensureDir,
-		Exec:        execx.System{},
-		Secret:      d.secret,
-		Reporter:    rep,
-		Now:         d.now,
-		Out:         out,
-		FoldCase:    runtime.GOOS == "windows" || runtime.GOOS == "darwin",
-		Windows:     runtime.GOOS == "windows",
-		ConfigSHA:   config.TextSHA256(data),
-		ResultFile:  d.resultFile,
-		HistoryFile: d.histFile,
+		Bucket:        func() (verify.Bucket, error) { return d.bucket(cfg) },
+		WorkDir:       d.workDir,
+		LogsDir:       d.logsDir,
+		Status:        st,
+		StatusErr:     stErr,
+		Quarantine:    q,
+		QuarantineErr: qErr,
+		FreeSpace:     d.freeSpace,
+		EnsureDir:     d.ensureDir,
+		Exec:          execx.System{},
+		Secret:        d.secret,
+		Reporter:      rep,
+		Now:           d.now,
+		Out:           out,
+		FoldCase:      runtime.GOOS == "windows" || runtime.GOOS == "darwin",
+		Windows:       runtime.GOOS == "windows",
+		ConfigSHA:     config.TextSHA256(data),
+		ResultFile:    d.resultFile,
+		HistoryFile:   d.histFile,
 	}
 	if opt.Plan {
 		deps.ResultFile, deps.HistoryFile = "", ""

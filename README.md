@@ -1724,7 +1724,7 @@ Configuration (section facultative, ajoutée au format `version: 1`) :
 ```yaml
 verify:
   every: 7d               # de 1d à 90d, 7d par défaut ; off : jamais planifié, commande manuelle seule
-  sample_files: 20        # fichiers tirés au hasard par job de fichiers (0 : résultats de préparation seuls)
+  sample_files: 20        # fichiers tirés au hasard par job de fichiers (0 : aucun, ces jobs finissent partiels)
   max_bytes: 5GB          # plafond téléchargé par test
   jobs: [compta, data]    # facultatif ; absent : tous les jobs
   timeout: 2h             # défaut 2 h
@@ -1739,7 +1739,9 @@ défaut. Le maximum de 90 jours suit la durée de garde des versions du bucket. 
 la section (jobs connus, `every` de 1d à 90d) et avertit : jobs chiffrés, dont le test ne relira que
 la structure ; plafond plus petit que le dernier résultat d'une préparation testée ; volume relu
 sur 30 jours (`max_bytes` × tests sur 30 jours) au-delà du volume du bucket noté au dernier test,
-au-delà duquel la sortie n'est plus gratuite chez Wasabi.
+au-delà duquel la sortie n'est plus gratuite chez Wasabi ; `sample_files: 0` avec des jobs de
+fichiers testés, qui ne seront jamais relus (pour ne tester que les préparations, limiter
+`verify.jobs` aux jobs de préparation).
 
 **Planification.** Pas de tâche planifiée de plus : à la fin d'une sauvegarde planifiée réussie
 (code 0 ou 1), complète et réelle, `run` lance le test si le dernier date de plus de `every` (à
@@ -1752,6 +1754,8 @@ simulation ne lance jamais de test.
 
 1. Verrou de la sauvegarde (`run.lock`) : refusé (code 4) si une sauvegarde ou une restauration en
    place tourne ; une sauvegarde planifiée qui tombe pendant le test finit en « déjà en cours ».
+   Quarantaine illisible : arrêt avant toute lecture du bucket (échec, code 3), comme `restore` ;
+   la corriger, puis relancer le test.
 2. Inventaire : pour chaque job, l'état le plus récent du bucket sous sa destination (comme
    `restore --list`, fichiers supprimés exclus) ; préfixes en quarantaine laissés de côté et signalés.
 3. Échantillon : par job de fichiers, `sample_files` fichiers au hasard plus le plus récent ; par
@@ -1783,13 +1787,17 @@ L'agent ne détient aucune clé privée de déchiffrement : un chiffré gpg ou a
 coupure à l'intérieur du dernier bloc d'un chiffré age ne se voit pas sans la clé : la taille et
 l'empreinte comparées au bucket prouvent seulement que la copie est celle envoyée. Fraîcheur : la
 version la plus récente d'un résultat de préparation doit dater d'après la dernière exécution
-réussie de son job, moins 24 h ; sinon avertissement « résultat ancien ».
+réussie de son job, moins 24 h ; sinon avertissement « résultat ancien ». Si `status.json` est
+illisible, la fraîcheur ne se vérifie pas : chaque job de préparation finit partiel (« fraîcheur
+non vérifiée »).
 
-**Résultat.** **ok** : tout l'échantillon relu et contrôlé. **Partiel** : au moins un contrôle
-impossible (plafond atteint, outil absent, préfixe en quarantaine, durée `timeout` atteinte), un
-fichier différent de la source à date égale ou un résultat ancien, sans aucun échec. **Échec** :
-un fichier illisible, une empreinte différente, un contrôle de préparation qui échoue, le bucket
-injoignable, l'espace disque insuffisant.
+**Résultat.** **ok** : tout l'échantillon relu et contrôlé, au moins un fichier relu par job de
+fichiers. **Partiel** : au moins un contrôle impossible (plafond atteint, outil absent, préfixe en
+quarantaine, durée `timeout` atteinte), un job de fichiers dont aucun fichier n'a été relu
+(`sample_files: 0`), un fichier différent de la source à date égale, un résultat ancien ou dont la
+fraîcheur n'a pu être vérifiée, sans aucun échec. **Échec** : un fichier illisible, une empreinte
+différente, un contrôle de préparation qui échoue, la quarantaine illisible, le bucket injoignable,
+l'espace disque insuffisant.
 
 Sur le poste : `verify.json` (dernier test, lu par `kura-agent status` : « Dernier test de
 restauration : ok, 14/12 03:12, 1,8 Go relus en 4 min 10 s »), `verifications.jsonl` (une ligne par
@@ -1854,9 +1862,9 @@ Codes de sortie de `verify` :
 | Code | Signification |
 | --- | --- |
 | 0 | Test réussi |
-| 1 | Test partiel (contrôle impossible, plafond atteint, résultat ancien) |
+| 1 | Test partiel (contrôle impossible, plafond atteint, aucun fichier relu pour un job, résultat ancien) |
 | 2 | Test en échec (fichier illisible, empreinte différente, contrôle de préparation en échec) |
-| 3 | Configuration invalide, outil introuvable, clé absente |
+| 3 | Configuration invalide, outil introuvable, clé absente, quarantaine illisible |
 | 4 | Refusé : sauvegarde ou restauration en cours, droits, espace disque |
 | 5 | Bucket injoignable ou clé refusée |
 | 6 | Annulé |

@@ -16,8 +16,8 @@ type Verify struct {
 	// Every : intervalle entre deux tests planifiés (de 1d à 90d) ; off : jamais
 	// planifié, commande manuelle seule. Absent : 7d.
 	Every Every `yaml:"every"`
-	// SampleFiles : fichiers tirés au hasard par job de fichiers (0 : résultats de
-	// préparation seuls). Absent : 20.
+	// SampleFiles : fichiers tirés au hasard par job de fichiers (0 : aucun, ces jobs
+	// finissent partiels). Absent : 20.
 	SampleFiles *int `yaml:"sample_files"`
 	// MaxBytes : plafond téléchargé par test. Absent : 5GB.
 	MaxBytes *Size `yaml:"max_bytes"`
