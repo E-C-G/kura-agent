@@ -189,3 +189,16 @@ func TestSimulateJobExcludesLinks(t *testing.T) {
 		t.Errorf("source en lien acceptée : %v, %v", err, args)
 	}
 }
+
+// Un job avec include : la simulation passe les mêmes filtres que run.
+func TestSimulateJobInclude(t *testing.T) {
+	text, _, staging := simConfig(t)
+	text = strings.Replace(text, `    exclude: ["*.tmp"]`, "    include: [\"*.docx\"]\n    exclude: [\"*.tmp\"]", 1)
+	var args []string
+	if _, err := simulateJob(fakeSim(staging, "", 0, &args), []byte(text), "dev-d", io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if a := strings.Join(args, " "); !strings.Contains(a, "--exclude * --include *.docx --exclude *.tmp") {
+		t.Errorf("filtres : %s", a)
+	}
+}

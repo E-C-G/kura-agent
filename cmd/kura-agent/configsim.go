@@ -90,7 +90,7 @@ func simulateJob(d simDeps, text []byte, jobID string, out io.Writer) (string, e
 	if err := guard.CheckSourceNotLink(job.Source); err != nil {
 		return "", err
 	}
-	census, err := guard.Scan(job.Source, job.Exclude)
+	census, err := guard.ScanFiltered(job.Source, job.Include, job.Exclude)
 	if err != nil {
 		return "", err
 	}
@@ -117,7 +117,7 @@ func simulateJob(d simDeps, text []byte, jobID string, out io.Writer) (string, e
 	defer cancel()
 	lines := &simLines{}
 	counter := awscli.NewCounter(lines)
-	counter.Excluded = awscli.ExcludeMatcher(job.Source, job.Exclude)
+	counter.Excluded = awscli.FilterMatcher(job.Source, job.Include, job.Exclude)
 	fmt.Fprintf(out, "Simulation de %s (%s → s3://%s/%s)…\n", job.ID, job.Source, cfg.Profile.Bucket, job.Destination)
 	if len(census.Links) > 0 {
 		fmt.Fprintf(out, "%d lien(s) ou jonction(s) non suivi(s), exclu(s) : %s\n", len(census.Links), strings.Join(census.Links, ", "))
