@@ -21,7 +21,8 @@ import (
 	"github.com/E-C-G/kura-agent/pkg/pra"
 )
 
-var testAt = time.Date(2026, 12, 14, 3, 12, 0, 0, time.UTC)
+// Heures locales : la planification (22:30) se lit dans le fuseau du poste.
+var testAt = time.Date(2026, 12, 14, 3, 12, 0, 0, time.Local)
 
 func testConfig() *config.Config {
 	return &config.Config{
@@ -57,7 +58,7 @@ func runs(days int, missing, failed map[int]bool) []state.Status {
 	var out []state.Status
 	var last *time.Time
 	for d := days; d >= 1; d-- {
-		start := time.Date(2026, 12, 14, 22, 30, 0, 0, time.UTC).AddDate(0, 0, -d)
+		start := time.Date(2026, 12, 14, 22, 30, 0, 0, time.Local).AddDate(0, 0, -d)
 		if missing[d] {
 			continue
 		}

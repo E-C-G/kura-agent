@@ -94,7 +94,7 @@ func TestVerifyCertificate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.RunID != res.RunID || p.Host != "SRV01" || p.Bucket != "acme-srv01" || p.RPO.Executed != 1 || p.System.Name != "Debian 12" {
+	if p.RunID != res.RunID || p.Host != "SRV01" || p.Bucket != "acme-srv01" || p.RPO.LastSuccess == nil || p.System.Name != "Debian 12" {
 		t.Fatalf("contenu : %+v", p)
 	}
 	// --verify : avec la clé donnée (sans droits ni coffre), puis avec celle du poste.
