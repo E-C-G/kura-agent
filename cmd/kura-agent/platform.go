@@ -27,6 +27,7 @@ var commandNeeds = map[string][]platform.Feature{
 	"uninstall":   {platform.Install, platform.Scheduling},
 	"suspend":     {platform.Scheduling},
 	"tray":        {platform.Tray},
+	"vss":         {platform.Snapshots},
 }
 
 // unsupportedCode : code de sortie d'une commande refusée sur ce système.
@@ -82,6 +83,9 @@ func configMissing(cfg *config.Config, supported func(platform.Feature) bool, de
 	}
 	if len(cfg.PostTasks) > 0 && !supported(platform.Tray) {
 		errs = append(errs, fmt.Errorf("post_tasks : %w", platform.NotImplemented(platform.Tray)))
+	}
+	if cfg.VSS != nil && !supported(platform.Snapshots) {
+		errs = append(errs, fmt.Errorf("vss : %w", platform.NotImplemented(platform.Snapshots)))
 	}
 	for i, p := range cfg.Prepare {
 		if p.Type == config.PrepareDBExport && p.Engine == config.EngineSQLServer && !supported(platform.SQLServerExport) {

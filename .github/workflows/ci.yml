@@ -228,6 +228,22 @@ jobs:
             exit 1
           }
 
+      # Clichés VSS (EVO-06) : vrai cliché sans writers pris en administrateur, fichier
+      # tenu ouvert en exclusif relu dans le cliché, CLI AWS du runner lancée sur le
+      # chemin \\?\GLOBALROOT\… vers un faux bucket local, cliché disparu après libération.
+      - name: Clichés VSS (réels)
+        shell: bash
+        env:
+          KURA_TEST_VSS: "1"
+        run: |
+          set -o pipefail
+          go test -count=1 -v -run 'TestVSSReal' ./internal/vss/ ./internal/runner/ 2>&1 | tee vss.log || {
+            grep -E -- '--- FAIL|_test\.go:[0-9]+:' vss.log | head -20 |
+              while IFS= read -r l; do echo "::error::$l"; done
+            exit 1
+          }
+          for t in TestVSSReal TestVSSRealRun; do grep -q -- "--- PASS: $t " vss.log || { echo "::error::$t non joué"; exit 1; }; done
+
       - name: Lancement du binaire
         shell: bash
         run: |

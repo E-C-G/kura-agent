@@ -33,8 +33,9 @@ type webhook struct {
 // Schema : version du format du bilan run_finished. Un bilan sans schema est de la
 // version 1 (agents jusqu'à 0.23) ; la version 2 ajoute des champs sans rien changer
 // aux précédents ; la version 3 ajoute la valeur not_due de jobs[].result et
-// jobs[].next_due (fréquence par job).
-const Schema = 3
+// jobs[].next_due (fréquence par job) ; la version 4 ajoute jobs[].snapshot,
+// jobs[].snapshot_error et phases.snapshot_s (clichés VSS, EVO-06).
+const Schema = 4
 
 // Payload est le bilan envoyé au webhook (format documenté dans le README).
 // Les champs existants ne sont jamais renommés ni retirés : on en ajoute.
@@ -96,6 +97,10 @@ type PreparePart struct {
 	Paused    []string             `json:"paused,omitempty"`  // conteneurs gelés
 	Volumes   []state.VolumeStatus `json:"volumes,omitempty"`
 	Databases []string             `json:"databases,omitempty"`
+
+	// Schéma 4 : zip, gpg et age avec source lus dans un cliché VSS (comme jobs[]).
+	Snapshot      string `json:"snapshot,omitempty"`
+	SnapshotError string `json:"snapshot_error,omitempty"`
 }
 
 // JobPart résume un job dans le bilan.
@@ -117,6 +122,12 @@ type JobPart struct {
 	// Schéma 3.
 	// NextDue : prochain passage possible d'un job pas dû (result: not_due).
 	NextDue *time.Time `json:"next_due,omitempty"`
+
+	// Schéma 4.
+	// Snapshot : vss (source lue dans un cliché VSS) ou live (lue en direct alors que
+	// vss.enabled est vrai) ; absent sans clichés. SnapshotError : cliché impossible.
+	Snapshot      string `json:"snapshot,omitempty"`
+	SnapshotError string `json:"snapshot_error,omitempty"`
 }
 
 func (w *webhook) Name() string { return "webhook" }
@@ -163,12 +174,14 @@ func NewPayload(st state.Status, full bool, o Options) Payload {
 	for _, pr := range st.Prepares {
 		p.Prepares = append(p.Prepares, PreparePart{ID: pr.ID, Type: pr.Type, Result: pr.Result,
 			Files: pr.Files, Size: pr.Size, Message: pr.Message, DurationS: pr.DurationS,
-			PauseS: pr.PauseS, Paused: pr.Paused, Volumes: pr.Volumes, Databases: pr.Databases})
+			PauseS: pr.PauseS, Paused: pr.Paused, Volumes: pr.Volumes, Databases: pr.Databases,
+			Snapshot: pr.Snapshot, SnapshotError: pr.SnapshotError})
 	}
 	for _, j := range st.Jobs {
 		p.Jobs = append(p.Jobs, JobPart{ID: j.ID, Result: j.Result, Uploaded: j.Uploaded,
 			Deleted: j.Deleted, Skipped: j.Skipped, Locked: j.Locked, ExitCode: j.ExitCode, Message: j.Message,
-			Attempts: j.Attempts, DurationS: j.DurationS, GuardS: j.GuardS, NextDue: j.NextDue})
+			Attempts: j.Attempts, DurationS: j.DurationS, GuardS: j.GuardS, NextDue: j.NextDue,
+			Snapshot: j.Snapshot, SnapshotError: j.SnapshotError})
 	}
 	return p
 }
