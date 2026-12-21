@@ -30,6 +30,7 @@ import (
 	"github.com/E-C-G/kura-agent/internal/report"
 	"github.com/E-C-G/kura-agent/internal/schedtask"
 	"github.com/E-C-G/kura-agent/internal/state"
+	"github.com/E-C-G/kura-agent/internal/vss"
 	"github.com/E-C-G/kura-agent/pkg/config"
 )
 
@@ -121,6 +122,11 @@ type Deps struct {
 	// d'un dossier ; nil : diskfree.
 	DiskUsage func(dir string) (volume string, free, total uint64, err error)
 
+	// Snapshots prend les clichés VSS (EVO-06) ; nil : vss.System(). VolumeOf lit le
+	// volume d'une source ; nil : vss.VolumeOf.
+	Snapshots vss.Snapshotter
+	VolumeOf  func(path string) (vss.Volume, error)
+
 	Now        func() time.Time                                 // défaut : time.Now
 	Sleep      func(ctx context.Context, d time.Duration) error // défaut : attente annulable
 	Retries    int                                              // nouvelles tentatives ; défaut 2
@@ -155,6 +161,12 @@ func (d *Deps) defaults() {
 	}
 	if d.EnsureStaging == nil {
 		d.EnsureStaging = prepare.EnsureStaging
+	}
+	if d.Snapshots == nil {
+		d.Snapshots = vss.System()
+	}
+	if d.VolumeOf == nil {
+		d.VolumeOf = vss.VolumeOf
 	}
 }
 
@@ -268,9 +280,32 @@ func Run(ctx context.Context, cfg *config.Config, opt Options, d Deps) (state.St
 		}
 	}
 	ordered := r.independentFirst(jobs)
+	// Clichés VSS : un jeu au départ des jobs qui n'attendent aucune pré-tâche, un
+	// second pour ceux qui en attendent une, pris une fois la pré-tâche finie.
+	var first, second []config.Job
+	for _, j := range ordered {
+		if r.waitsForPreTask(j) {
+			second = append(second, j)
+		} else {
+			first = append(first, j)
+		}
+	}
+	r.takeSnapshots(runCtx, r.snapshotUsers(first))
+	secondTaken := false
 	for i, j := range ordered {
 		if r.waitsForPreTask(j) {
 			<-preDone
+			if !secondTaken {
+				secondTaken = true
+				// Pas de cliché pour un job qui sera sauté (Outlook resté ouvert).
+				var ready []config.Job
+				for _, sj := range second {
+					if sj.DependsOnPreTask == "" || preOK[strings.ToLower(sj.DependsOnPreTask)] {
+						ready = append(ready, sj)
+					}
+				}
+				r.takeSnapshots(runCtx, r.snapshotUsers(ready))
+			}
 		}
 		if j.Prepare != "" {
 			if p, ok := cfg.PrepareByID(j.Prepare); ok && r.prepareDep(p) != "" {
@@ -294,6 +329,7 @@ func Run(ctx context.Context, cfg *config.Config, opt Options, d Deps) (state.St
 		}
 	}
 	<-preDone
+	r.releaseSnapshots()
 	r.update(func(st *state.Status) { st.Current = nil })
 	r.postTasks()
 	r.closeStaging()
@@ -343,7 +379,7 @@ func Run(ctx context.Context, cfg *config.Config, opt Options, d Deps) (state.St
 	r.st.EndedAt = &end
 	r.st.ExitCode = ExitCodeFor(overall)
 	r.st.DurationS = end.Sub(start).Seconds()
-	ph := state.Phases{PreTasksS: preTasksS, PostTasksS: r.postTasksS}
+	ph := state.Phases{PreTasksS: preTasksS, PostTasksS: r.postTasksS, SnapshotS: r.snapshotS}
 	for _, p := range r.st.Prepares {
 		ph.PrepareS += p.DurationS
 	}
@@ -453,6 +489,10 @@ type run struct {
 	recovered string
 	// postTasksS : temps passé dans les post-tâches, faites en cours ou en fin d'exécution.
 	postTasksS float64
+	// snaps : lecture des sources dans les clichés VSS, par job ("job:<id>") ;
+	// snapshotS : temps de création et de libération des clichés.
+	snaps     map[string]*snapUse
+	snapshotS float64
 }
 
 // disks relève l'espace libre des volumes utilisés : celui de la zone de préparation
@@ -1035,6 +1075,7 @@ func (r *run) job(ctx context.Context, j config.Job, preOK map[string]bool) (js 
 	js = state.JobStatus{ID: j.ID, Name: j.Name, Result: state.ResultOK}
 	start := r.d.Now()
 	defer func() { js.DurationS = r.d.Now().Sub(start).Seconds() }()
+	defer r.doneWithSnapshot(jobKey(j.ID))
 	log := r.log.With("job", j.ID)
 
 	if ctx.Err() != nil {
@@ -1069,6 +1110,13 @@ func (r *run) job(ctx context.Context, j config.Job, preOK map[string]bool) (js 
 		}
 		// Le résultat ne reste pas plus que nécessaire : effacé après son dernier job.
 		defer r.releasePrepare(j.Prepare)
+	}
+	if r.snapshotStart(j, &js) {
+		return js
+	}
+	defer snapshotEnd(&js)
+	if m, ok := r.reading(j); ok {
+		log.Info("source lue dans le cliché VSS", "source", m.Original, "cliché", m.Read)
 	}
 
 	jobLog, err := os.OpenFile(filepath.Join(r.runDir, j.ID+".log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
@@ -1196,17 +1244,23 @@ func (r *run) timedPreflight(ctx context.Context, j config.Job, out io.Writer, l
 // les jonctions malgré --no-follow-symlinks : un utilisateur ferait sinon sauvegarder,
 // puis restaurer, le coffre de l'agent ou le profil d'un autre compte).
 func (r *run) preflight(ctx context.Context, j config.Job, out io.Writer, log *slog.Logger, js *state.JobStatus) (*awscli.Counts, config.Job, bool) {
-	if st, err := os.Stat(j.Source); err != nil || !st.IsDir() {
+	// Dans un cliché, la source se lit dans le cliché ; messages et journal gardent le
+	// chemin d'origine.
+	read := j.Source
+	if m, ok := r.reading(j); ok {
+		read = m.Read
+	}
+	if st, err := os.Stat(read); err != nil || !st.IsDir() {
 		js.Result, js.Message = state.ResultError, fmt.Sprintf("source %q inaccessible", j.Source)
 		log.Error("source inaccessible", "source", j.Source, "err", err)
 		return nil, j, false
 	}
-	if err := guard.CheckSourceNotLink(j.Source); err != nil {
+	if err := guard.CheckSourceNotLink(read); err != nil {
 		js.Result, js.Message = state.ResultError, err.Error()
 		log.Error("source refusée", "source", j.Source, "err", err)
 		return nil, j, false
 	}
-	census, err := guard.ScanFiltered(j.Source, j.Include, j.Exclude)
+	census, err := guard.ScanFiltered(read, j.Include, j.Exclude)
 	if err != nil {
 		js.Result, js.Message = state.ResultError, err.Error()
 		log.Error("parcours de la source impossible", "err", err)
@@ -1237,7 +1291,7 @@ func (r *run) preflight(ctx context.Context, j config.Job, out io.Writer, log *s
 	if !dec.Blocked || r.opt.ForceDeletes && dec.Kind != guard.TooFewFiles {
 		// La simulation a pu durer : la source est recomptée juste avant la
 		// synchronisation réelle. Vidée ou démontée entre-temps, rien ne part.
-		if again, err := guard.ScanFiltered(j.Source, j.Include, j.Exclude); err != nil || guard.Evaluate(*j.Guard, again.Files, 0).Kind == guard.TooFewFiles {
+		if again, err := guard.ScanFiltered(read, j.Include, j.Exclude); err != nil || guard.Evaluate(*j.Guard, again.Files, 0).Kind == guard.TooFewFiles {
 			n := 0
 			if err == nil {
 				n = again.Files
@@ -1303,17 +1357,38 @@ func (r *run) simulate(ctx context.Context, j config.Job, out io.Writer, log *sl
 
 // syncOnce lance une fois aws s3 sync et journalise commande, sortie et code.
 func (r *run) syncOnce(ctx context.Context, j config.Job, dryRun bool, out io.Writer) (awscli.Counts, int, error) {
-	args := awscli.SyncArgs(r.cfg.Profile, j, dryRun)
+	jr := j
+	m, snap := r.reading(j)
+	if snap {
+		jr.Source = m.Read
+	}
+	args := awscli.SyncArgs(r.cfg.Profile, jr, dryRun)
 	fmt.Fprintf(out, "$ %s %s\n", r.d.AWSCLI, strings.Join(quoteArgs(args), " "))
+	// Les lignes de aws arrivent au compteur ramenées au chemin d'origine : filtres,
+	// fichiers en échec et verrouillés se lisent par rapport à j.Source.
 	c := awscli.NewCounter(out)
 	c.Excluded = awscli.FilterMatcher(j.Source, j.Include, j.Exclude)
 	if !dryRun {
 		// Chaque fichier envoyé est contrôlé : un lien posé après le parcours préalable
 		// est repéré au passage.
-		c.Linked = func(local string) (string, bool) { return guard.LinkUnder(j.Source, local) }
+		c.Linked = func(local string) (string, bool) {
+			if snap {
+				return guard.LinkUnder(m.Read, m.ToRead(local))
+			}
+			return guard.LinkUnder(j.Source, local)
+		}
+	}
+	var w io.Writer = c
+	var mapper *lineMapper
+	if snap {
+		mapper = newLineMapper(c, m.ToOriginal)
+		w = mapper
 	}
 	env := append(awscli.Env(r.cfg.Profile), r.d.AWSEnv...)
-	code, err := r.d.Exec.Run(ctx, r.d.AWSCLI, args, env, c)
+	code, err := r.d.Exec.Run(ctx, r.d.AWSCLI, args, env, w)
+	if mapper != nil {
+		mapper.Flush()
+	}
 	fmt.Fprintf(out, "== code de sortie %d ==\n", code)
 	if err != nil {
 		return c.Counts(), code, fmt.Errorf("lancement de aws : %w", err)

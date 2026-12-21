@@ -362,8 +362,8 @@ func TestSummaryAndWebhookNotDue(t *testing.T) {
 	if err := json.Unmarshal([]byte(s.hits[1].body), &p); err != nil {
 		t.Fatal(err)
 	}
-	if p.Schema != 3 {
-		t.Errorf("schema 3 attendu : %s", s.hits[1].body)
+	if p.Schema != Schema {
+		t.Errorf("schema %d attendu : %s", Schema, s.hits[1].body)
 	}
 	if len(p.Jobs) != 2 || p.Jobs[1].Result != state.ResultNotDue || p.Jobs[1].NextDue == nil || !p.Jobs[1].NextDue.Equal(next) || !p.Success {
 		t.Errorf("job pas dû mal transmis : %+v", p)

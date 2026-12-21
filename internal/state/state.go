@@ -112,6 +112,8 @@ type Phases struct {
 	PrepareS   float64 `json:"prepare_s"`    // préparations, additionnées
 	JobsS      float64 `json:"jobs_s"`       // jobs, additionnés
 	PostTasksS float64 `json:"post_tasks_s"` // post-tâches (relance d'Outlook)
+	// SnapshotS : création et libération des clichés VSS, additionnées (EVO-06).
+	SnapshotS float64 `json:"snapshot_s,omitempty"`
 }
 
 // Progress situe le job en cours.
@@ -184,7 +186,18 @@ type JobStatus struct {
 	// configuration propose de les exclure.
 	FailedFiles []string `json:"failed_files,omitempty"`
 	FailedTotal int      `json:"failed_total,omitempty"`
+	// Snapshot : vss, source lue dans un cliché VSS ; live, lue en direct alors que
+	// vss.enabled est vrai ; absent sans clichés configurés (EVO-06).
+	Snapshot string `json:"snapshot,omitempty"`
+	// SnapshotError : pourquoi le cliché a été impossible (lecture directe ou erreur).
+	SnapshotError string `json:"snapshot_error,omitempty"`
 }
+
+// Valeurs de JobStatus.Snapshot.
+const (
+	SnapshotVSS  = "vss"
+	SnapshotLive = "live"
+)
 
 // WriteAtomic écrit v en JSON dans path sans jamais laisser un fichier à moitié écrit :
 // fichier temporaire dans le même dossier, synchronisé, puis renommé.

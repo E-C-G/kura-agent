@@ -16,6 +16,7 @@
 //	volumes Docker                prepare (docker_volume)         non       Linux
 //	test de restauration          verify                          oui       oui (SQL Server : Windows, comme l'export)
 //	certificat de PRA             certificate, pkg/pra            oui       oui
+//	clichés VSS                   vss, runner (vss.enabled)       oui       non (EVO-26 : LVM, btrfs, ZFS)
 //
 // Hors Windows, une fonction non encore écrite renvoie une NotImplementedError, et les
 // commandes qui en ont besoin s'arrêtent dès le départ avec un message clair. Les
@@ -44,10 +45,11 @@ const (
 	AppControl                         // fermeture et relance d'applications (pré-tâches)
 	SQLServerExport                    // export SQL Server par sqlcmd (préparation db_export)
 	DockerVolume                       // archive de volumes Docker (préparation docker_volume)
+	Snapshots                          // clichés VSS des sources (section vss, kura-agent vss test)
 )
 
 // All : toutes les fonctions, dans l'ordre d'affichage.
-var All = []Feature{Scheduling, Vault, Install, AWSCLISetup, Tray, AppControl, SQLServerExport, DockerVolume}
+var All = []Feature{Scheduling, Vault, Install, AWSCLISetup, Tray, AppControl, SQLServerExport, DockerVolume, Snapshots}
 
 var labels = map[Feature]string{
 	Scheduling:      "planification",
@@ -58,6 +60,7 @@ var labels = map[Feature]string{
 	AppControl:      "fermeture d'applications",
 	SQLServerExport: "export SQL Server",
 	DockerVolume:    "volumes Docker",
+	Snapshots:       "clichés VSS",
 }
 
 func (f Feature) String() string {
@@ -77,6 +80,9 @@ type NotImplementedError struct {
 }
 
 func (e *NotImplementedError) Error() string {
+	if e.Feature == Snapshots {
+		return fmt.Sprintf("%s : propres à Windows, non pris en charge sous %s (clichés LVM, btrfs, ZFS : EVO-26, à venir)", e.Feature, e.OS)
+	}
 	if e.Feature == DockerVolume {
 		return fmt.Sprintf("%s : non pris en charge sous %s (Docker Engine sous Linux uniquement)", e.Feature, e.OS)
 	}

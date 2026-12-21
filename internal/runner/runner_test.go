@@ -17,6 +17,7 @@ import (
 	"github.com/E-C-G/kura-agent/internal/prepare"
 	"github.com/E-C-G/kura-agent/internal/procs"
 	"github.com/E-C-G/kura-agent/internal/state"
+	"github.com/E-C-G/kura-agent/internal/vss"
 	"github.com/E-C-G/kura-agent/pkg/config"
 )
 
@@ -142,6 +143,8 @@ type bench struct {
 	now         func() time.Time                             // horloge ; nil : time.Now
 	suspend     string                                       // suspend.json ; vide : aucun
 	diskUsage   func(string) (string, uint64, uint64, error) // espace libre ; nil : vrai disque
+	snaps       vss.Snapshotter                              // clichés ; nil : ceux du système
+	volumeOf    func(string) (vss.Volume, error)             // volume d'une source ; nil : système
 }
 
 func newBench(t *testing.T) *bench {
@@ -209,6 +212,8 @@ func (b *bench) run(ctx context.Context, opt Options) state.Status {
 		SuspendFile:   b.suspend,
 		DiskUsage:     b.diskUsage,
 		Now:           b.now,
+		Snapshots:     b.snaps,
+		VolumeOf:      b.volumeOf,
 	})
 	if err != nil {
 		b.t.Fatal(err)

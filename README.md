@@ -31,9 +31,10 @@ Console d'administration associée : [E-C-G/kura-ctl](https://github.com/E-C-G/k
 | 15 | Fréquence et filtre par job (EVO-01) : `include`, `every`, `days`, résultat `not_due`, `run --all`, retard par job, schéma 3 du webhook | **fait** |
 | 16 | Certificat de PRA (EVO-22) : clé de signature Ed25519 du poste remise par le paquet `.kura` (secret `ed25519`, paquet « clé de signature seule »), format `kura-pra` v1 (`pkg/pra`), `verify --certificate` et `verify.certificate`, `kura-agent certificate`, RPO et RTO, bilan (lot 1) ; import, PDF et alertes dans la console kura-ctl (lots 2 à 4) | lot 1 **fait** |
 | 17 | Durcissements (EVO-37 à 41) : test de restauration sans « ok » sans fichier relu ni quarantaine lue, certificat signé à la fin du test seulement, contenu non relu signalé ; écritures qui ne suivent jamais un lien dans les dossiers de l'agent ; suspension toujours signalée, affaiblissements complétés, canal de l'icône réservé à l'agent ; noms de bases, adresses internes du bilan, CLI AWS hors PATH, recompte du garde-fou, numéro du certificat, `KURA_DEV` sous root, simulation de l'éditeur, actions épinglées | **fait** |
+| 18 | Clichés VSS sous Windows (EVO-06) : section `vss`, sources des jobs lues dans un cliché sans writers pris juste avant la synchronisation (second jeu après la pré-tâche), chemins d'origine dans tout ce qui s'affiche, lecture directe et avertissement si le cliché est impossible, `snapshot` au bilan et schéma 4 du webhook, `kura-agent vss test`, contrôles de `validate` (lot 1) ; préparations `zip`, `gpg` et `age` lues dans le même jeu que les jobs (lot 2) ; modèle Windows et page du poste dans la console kura-ctl (lot 3) | lot 1 **fait** |
 
 Commandes disponibles : `run`, `validate`, `status`, `history`, `credentials`, `import`, `install`, `config`,
-`uninstall`, `suspend`, `tray`, `self-update`, `restore`, `verify`, `certificate`, `version`.
+`uninstall`, `suspend`, `tray`, `self-update`, `restore`, `verify`, `certificate`, `vss`, `version`.
 
 ## Systèmes pris en charge
 
@@ -56,11 +57,12 @@ séparées, un fichier par système, et recensées dans `internal/platform` :
 | volumes Docker | `prepare` (`docker_volume`), `docker` | non pris en charge | Linux : oui (Docker Engine, root) ; macOS : non pris en charge |
 | test de restauration | `verify` | oui | oui ; le contrôle d'une sauvegarde SQL Server (`RESTORE VERIFYONLY`) suit l'export SQL Server, Windows seul |
 | certificat de PRA | `certificate`, `pkg/pra` | oui | oui (clé dans le coffre de chaque système) |
+| clichés VSS | `vss`, `runner` (section `vss`, `kura-agent vss test`) | oui | non pris en charge (clichés LVM, btrfs, ZFS : EVO-26) |
 
 Hors Windows, une commande qui a besoin d'une fonction absente s'arrête tout de suite et dit ce
 qui manque. Sous Linux, toutes les commandes fonctionnent sauf `tray` (avec `sudo` pour le coffre
-et l'installation) ; une configuration avec `pre_tasks` ou `post_tasks` y est refusée (fermeture
-d'applications et icône à venir). Sous macOS (13 Ventura ou plus récent), toutes les commandes fonctionnent sauf `tray`, avec
+et l'installation) ; une configuration avec `pre_tasks`, `post_tasks` ou une section `vss` y est
+refusée (fermeture d'applications et icône à venir ; clichés : EVO-26). Sous macOS (13 Ventura ou plus récent), toutes les commandes fonctionnent sauf `tray`, avec
 `sudo` pour le coffre et l'installation ; mêmes refus de `pre_tasks` et `post_tasks`. Avant la
 première sauvegarde, accorder l'accès complet au disque à `/usr/local/bin/kura-agent`
 (Réglages Système > Confidentialité et sécurité) : sans lui, Documents, Bureau et Mail restent
@@ -198,7 +200,10 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
 
 - Linux : `go.mod`/`go.sum` à jour, `gofmt`, `go vet` pour Linux et Windows, tests avec détection de
   concurrence, puis `kura-agent.exe` conservé 14 jours comme artefact du build ;
-- Windows : tests sur un vrai Windows (verrou, chemins, remplacement de fichiers) et lancement du binaire ;
+- Windows : tests sur un vrai Windows (verrou, chemins, remplacement de fichiers), vrais clichés VSS
+  (`KURA_TEST_VSS=1` : fichier ouvert en exclusif relu dans le cliché, CLI AWS du runner vers un faux
+  bucket local, `.ost` de `FilesNotToSnapshot` gardé, cliché disparu après l'exécution) et lancement
+  du binaire ;
 - Debian 12 : unités générées relues par `systemd-analyze verify` avec systemd 252 (secrets déclarés
   un par un), paquet deb installé puis purgé.
 
@@ -653,7 +658,7 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
 ```json
 {
   "event": "run_finished",
-  "schema": 3,
+  "schema": 4,
   "host": "SRV01",
   "profile": "acme-srv01",
   "bucket": "acme-srv01",
@@ -675,15 +680,16 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
   ],
   "jobs": [
     { "id": "data", "result": "ok", "uploaded": 214, "deleted": 3, "exit_code": 0,
-      "attempts": 1, "duration_s": 612.3, "guard_s": 38.1 },
+      "attempts": 1, "duration_s": 612.3, "guard_s": 38.1, "snapshot": "vss" },
     { "id": "outlook", "result": "warning", "uploaded": 2, "deleted": 0, "skipped": 1, "locked": 1, "exit_code": 2,
-      "message": "1 fichier(s) ignoré(s), souvent verrouillés ; voir outlook.log", "attempts": 3, "duration_s": 165.9 },
+      "message": "cliché impossible : espace des clichés insuffisant (0x8004231F) ; lecture directe ; 1 fichier(s) ignoré(s), souvent verrouillés ; voir outlook.log",
+      "attempts": 3, "duration_s": 165.9, "snapshot": "live", "snapshot_error": "espace des clichés insuffisant (0x8004231F)" },
     { "id": "pst", "result": "not_due", "uploaded": 0, "deleted": 0, "exit_code": 0,
       "message": "pas dû : dernière réussite le 17/10/2026, prochain passage possible le 24/10/2026",
       "attempts": 0, "duration_s": 0, "next_due": "2026-10-24T00:00:00+02:00" }
   ],
   "duration_s": 1033.4,
-  "phases": { "pre_tasks_s": 12.1, "prepare_s": 239.8, "jobs_s": 778.2, "post_tasks_s": 3.2 },
+  "phases": { "pre_tasks_s": 12.1, "prepare_s": 239.8, "jobs_s": 778.2, "post_tasks_s": 3.2, "snapshot_s": 4.1 },
   "next_run": "2026-10-25T22:30:00+02:00",
   "suspended_until": "2026-10-25T08:00:00+02:00",
   "pre_tasks": [
@@ -742,6 +748,12 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
   [Fréquence et filtre par job](#fréquence-et-filtre-par-job)) et `jobs[].next_due`. Un
   scénario qui alerte sur tout job dont le `result` n'est pas `ok` doit ignorer `not_due` ;
   `success` et le `result` global n'en tiennent pas compte.
+- **Schéma 4** (agent 0.29 et suivants) : `schema` vaut 4 ; ajoute, quand la section `vss` est
+  activée (voir [Clichés VSS](#clichés-vss-windows)), `jobs[].snapshot` (`vss` : source lue
+  dans un cliché ; `live` : lue en direct, par `vss: false`, volume sans clichés ou cliché
+  impossible), `jobs[].snapshot_error` (pourquoi le cliché a été impossible) et
+  `phases.snapshot_s` (création et libération des clichés). Sans section `vss`, ces champs
+  sont absents.
 - **Confidentialité.** Le bilan part chez un tiers et se limite au suivi : nom de la machine,
   système et version, architecture, date de démarrage, lettres de lecteur ou points de montage,
   espace libre, durées, noms des jobs et des processus fermés. Jamais d'adresse IP ou MAC, de
@@ -1085,6 +1097,9 @@ Le format est défini dans `pkg/pack`, importé par la console : un seul code fa
    ne le sert (ligne de commande comprise, sauf `--include-quarantined` après examen), et
    `kura-agent status` l'affiche. Une quarantaine illisible n'est jamais réécrite et bloque
    les restaurations jusqu'à correction.
+   Avec `vss.enabled` (Windows), la source est lue dans un cliché VSS pris juste avant : le
+   parcours, la simulation et la synchronisation se font dans le cliché (voir
+   [Clichés VSS](#clichés-vss-windows)).
    Pour chaque job avec `delete: true`, **avant chaque tentative** de synchronisation : vérifie la
    source, compte ses fichiers, simule (`--dryrun`) et bloque le job si la source semble vide ou si les
    suppressions prévues dépassent les seuils. La source est recomptée juste après la simulation,
@@ -1110,7 +1125,8 @@ qui l'a vu (point de départ du retard d'un job à fréquence propre qui n'a jam
 `suspended_until`, `machine`, `disks` et `warnings` (voir « Webhook générique ») y sont aussi,
 quel que soit `include_machine`, comme dans `history.jsonl`, et
 `guard_s` pour chaque job : la durée du parcours de la source et de la simulation se lit là
-plutôt que dans `run.log`. `kura-agent status` affiche la durée, ses phases, la prochaine
+plutôt que dans `run.log` ; avec les clichés VSS, `snapshot` et `snapshot_error` par job et
+`phases.snapshot_s`. `kura-agent status` affiche la durée, ses phases, la prochaine
 exécution, la machine et l'espace libre de chaque volume.
 
 Un job dont la source ne se résout pas sur la machine (`${PROFILE:bob}` d'un compte supprimé, variable
@@ -1160,6 +1176,78 @@ avertissement chaque soir où le logiciel est resté ouvert, et ces alertes masq
 - La copie d'un logiciel ouvert pendant la sauvegarde peut mélanger des fichiers de dates
   différentes (ceux qu'il ne tient pas en exclusif partent, les autres non). `locked_files`
   évite les fausses alertes ; il ne remplace pas une copie faite logiciel fermé.
+- Avec les clichés VSS (`vss.enabled`, Windows), un fichier ouvert en exclusif se lit dans le
+  cliché et part : `locked_files` ne sert plus qu'en secours, les nuits où le cliché est
+  impossible (le job lit alors en direct). Le garder sur les jobs qui en avaient besoin évite
+  qu'une telle nuit tourne à l'erreur.
+
+### Clichés VSS (Windows)
+
+Sous Windows, l'agent peut lire les sources dans un **cliché VSS** (Volume Shadow Copy) pris
+juste avant la synchronisation, et non sur le disque vivant. Un fichier ouvert en exclusif (base
+de gestion, PST, classeur Excel) part alors tel qu'il était à l'instant du cliché, et tous les
+fichiers d'un job datent du même instant.
+
+```yaml
+vss:
+  enabled: true          # faux par défaut ; activé par le modèle Windows de kura-ctl
+  timeout: 2m            # création d'un jeu de clichés ; défaut 2m, 30m au plus
+  on_failure: read_live  # read_live (défaut) | error
+jobs:
+  - id: data
+    source: "E:/"
+    destination: DATA
+    vss: false           # facultatif : ce job lit en direct
+```
+
+- **Un jeu de clichés par départ de jobs.** Au départ des jobs qui n'attendent aucune
+  pré-tâche, l'agent prend en une fois un cliché de chaque volume de leurs sources (même
+  instant pour tous les volumes). Les jobs marqués `depends_on_pre_task` reçoivent un second
+  jeu, pris une fois la pré-tâche finie : leur cliché est pris Outlook fermé (aucun cliché pour
+  un job sauté). Chaque jeu est libéré dès que le dernier job qui le lit a fini, nouvelles
+  tentatives comprises.
+- **Sans writers.** Les clichés sont pris dans le contexte `VSS_CTX_FILE_SHARE_BACKUP` : aucun
+  writer n'est appelé, la création ne dépend pas de l'état de SQL Server, Hyper-V ou du
+  registre, et rien ne touche aux journaux ni à la chaîne de sauvegarde de SQL Server. Les
+  fichiers ont la cohérence d'une coupure de courant : une base SQL Server se sauvegarde par
+  l'export `db_export` ; Outlook et la plupart des logiciels de gestion n'ont pas de writer, leur
+  fichier part dans l'état d'« après une coupure de courant », en général relisible mais sans
+  garantie (les pré-tâches restent conseillées pour le PST). Les clichés sont non persistants
+  et à libération automatique : Windows les supprime à la fin du processus, même après un arrêt
+  brutal de l'agent. L'API VSS est appelée directement (`vssapi.dll`), sans outil externe.
+- **Lecture.** La source devient `\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopyN\<chemin>`
+  pour le parcours du garde-fou, la simulation et la synchronisation ; les clés du bucket ne
+  changent pas. Le journal du job (après la ligne de commande, qui montre la lecture), `locked.json`,
+  `failed_files`, la quarantaine et les notifications citent le chemin d'origine. `run.log`
+  note le chemin du cliché de chaque job.
+- **Cliché impossible** (service VSS arrêté ou désactivé, délai dépassé, espace des clichés
+  insuffisant, droits) : avec `on_failure: read_live`, le job lit en direct comme sans clichés
+  et finit au mieux en avertissement « cliché impossible : … ; lecture directe » ; avec `error`,
+  il finit en erreur sans rien envoyer. Aucun nouveau code de sortie : 1 ou 2.
+- **Volumes sans clichés.** Partage réseau (`\\serveur\partage`), FAT32 ou exFAT (clé USB) :
+  lecture directe, sans avertissement chaque nuit ; `validate` le signale une fois. Un autre
+  volume monté dans un dossier de la source n'est pas dans le cliché du volume parent : c'est
+  un point de reparse, que le parcours exclut déjà comme une jonction (rien n'est supprimé du
+  bucket). Une source posée elle-même sur un volume monté prend le cliché de ce volume.
+- **Fichiers que Windows retire des clichés** (`FilesNotToSnapshot` : `.ost` d'Outlook, index de
+  recherche…) : c'est un writer qui les retire ; sans writers, ils restent dans le cliché (essai
+  réel de la CI), et un job avec `delete: true` ne les supprime pas du bucket.
+- **Bilan.** Par job, `snapshot` (`vss` ou `live`) et `snapshot_error` (pourquoi le cliché a été
+  impossible) ; dans `phases`, `snapshot_s` (création et libération). `kura-agent status`
+  affiche « cliché VSS » ou « lecture directe » par job, la fenêtre de détails de l'icône la
+  liste des jobs lus dans un cliché. Sans section `vss`, ces champs sont absents.
+- **Espace des clichés.** Sous Windows 10 et 11, il est partagé avec les points de
+  restauration, et Windows efface les plus anciens s'il manque de place. `validate` et
+  `vss test` avertissent quand l'espace maximal réservé aux clichés d'un volume des sources est
+  sous 5 % de ce volume, avec la commande pour l'agrandir (`vssadmin resize shadowstorage`).
+- **Droits.** La tâche planifiée tourne sous SYSTEM, qui a les droits nécessaires. Lancé à la
+  main, `run` doit l'être en administrateur (console élevée), sinon le cliché est refusé.
+
+`kura-agent vss test [--config FICHIER]` (console d'administration) prend et libère un cliché de
+chaque volume des sources (même si `vss.enabled` est faux), affiche le chemin de chaque cliché,
+la liste des writers et leur état (pour le diagnostic : les clichés de Kura n'en appellent aucun)
+et l'espace des clichés de chaque volume. Codes : 0 ok, 1 avertissement (espace sous 5 %), 2
+cliché impossible, 3 configuration.
 
 ### Sommes de contrôle et Wasabi
 
@@ -2044,7 +2132,7 @@ internal/machine/   système de la machine pour le bilan (registre, os-release, 
 internal/diskfree/  espace libre et taille d'un volume, racine ou point de montage
 internal/state/     status.json, history.jsonl, locked.json, suspend.json et suspensions.jsonl
 internal/history/   bilan d'une période tiré de history.jsonl : prévues et manquées, taux, trous, durées, jobs, préparations ; texte (text.go) partagé par kura-agent history et l'icône
-internal/report/    bilan vers healthchecks (texte, text.go) ou webhook (JSON, schéma 3), file d'attente pending ; signaux de désactivation (protection.go, protection_changed)
+internal/report/    bilan vers healthchecks (texte, text.go) ou webhook (JSON, schéma 4), file d'attente pending ; signaux de désactivation (protection.go, protection_changed)
 internal/ipc/       dialogue run ↔ icône : messages JSON, canal nommé par session
 internal/tray/      icône : modèle d'affichage (portable), interface Win32, fenêtre de détails et son onglet « 30 derniers jours » (details.go portable), éditeur de configuration
 internal/confedit/  modification de la configuration : différences, secrets en clair, copies .bak, champs changés, affaiblissements de la protection (weaken.go)
@@ -2061,6 +2149,8 @@ internal/selfupdate/ nouvelles versions : releases GitHub, attestation de releas
 internal/prepare/   préparations : outils vérifiés (droits, version), zone de préparation, archive zip
 internal/restore/   restauration : chemin → clé, versions du bucket (SDK AWS), état à une date, écriture confinée
 internal/verify/    test de restauration : inventaire, échantillon, téléchargement, ETag, source, contrôles des préparations, verify.json
+internal/vss/       clichés VSS (Windows) : API vssapi.dll sans writers, volumes, writers, espace des clichés ; correspondance des chemins (portable)
+internal/fakes3/    faux bucket S3 en mémoire pour les essais de la vraie CLI AWS (tests seulement)
 internal/certificate/ certificat de PRA d'un test : RPO (internal/history), RTO, périmètre, signature, dossier certificates (24 derniers)
 ```
 

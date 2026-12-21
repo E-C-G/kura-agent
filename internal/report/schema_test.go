@@ -26,7 +26,7 @@ func fullStatus() state.Status {
 	next := time.Date(2027, 1, 16, 22, 30, 0, 0, time.Local)
 	until := next.Add(-14 * time.Hour)
 	st.DurationS, st.NextRun, st.SuspendedUntil = 9000, &next, &until
-	st.Phases = &state.Phases{PreTasksS: 12, PrepareS: 240, JobsS: 778, PostTasksS: 3}
+	st.Phases = &state.Phases{PreTasksS: 12, PrepareS: 240, JobsS: 778, PostTasksS: 3, SnapshotS: 4.1}
 	st.PreTasks = []state.PreTaskStatus{{Process: "outlook.exe", Found: 2, Closed: 2, Result: state.ResultOK,
 		Sessions: []int{2}, Graceful: 2, Postponed: 1, Message: "fermé"}}
 	st.Prepares = []state.PrepareStatus{
@@ -37,9 +37,11 @@ func fullStatus() state.Status {
 	}
 	due := time.Date(2027, 1, 16, 0, 0, 0, 0, time.Local)
 	st.Jobs = []state.JobStatus{
-		{ID: "data", Name: "Données", Result: state.ResultOK, Uploaded: 214, Deleted: 3, Attempts: 1, DurationS: 612.3, GuardS: 38.1},
+		{ID: "data", Name: "Données", Result: state.ResultOK, Uploaded: 214, Deleted: 3, Attempts: 1, DurationS: 612.3, GuardS: 38.1,
+			Snapshot: state.SnapshotVSS},
 		{ID: "outlook", Name: "Outlook", Result: state.ResultWarning, Uploaded: 2, Skipped: 1, Locked: 1, ExitCode: 2,
-			Attempts: 3, DurationS: 165.9, Message: "1 fichier(s) ignoré(s)"},
+			Attempts: 3, DurationS: 165.9, Message: "1 fichier(s) ignoré(s)", Snapshot: state.SnapshotLive,
+			SnapshotError: "espace des clichés insuffisant (0x8004231F)"},
 		{ID: "pst", Name: "PST", Result: state.ResultNotDue, NextDue: &due,
 			Message: "pas dû : dernière réussite le 09/01/2027, prochain passage possible le 16/01/2027"},
 	}
@@ -223,8 +225,8 @@ func TestPendingVersion1IsResentAsIs(t *testing.T) {
 	if s.hits[0].body != want {
 		t.Errorf("bilan de version 1 modifié :\n%s\nattendu :\n%s", s.hits[0].body, want)
 	}
-	if !strings.Contains(s.hits[1].body, `"schema":3`) {
-		t.Errorf("le nouveau bilan est de version 3 : %s", s.hits[1].body)
+	if !strings.Contains(s.hits[1].body, `"schema":4`) {
+		t.Errorf("le nouveau bilan est de version 4 : %s", s.hits[1].body)
 	}
 }
 
@@ -247,9 +249,9 @@ func TestPendingCurrentVersionKeepsItsFields(t *testing.T) {
 	s.hits = nil
 	r.Finish(context.Background(), fullStatus(), true)
 	if len(s.hits) != 2 || !strings.Contains(s.hits[0].body, `"2027-01-14_2230"`) ||
-		!strings.Contains(s.hits[0].body, `"schema":3`) || !strings.Contains(s.hits[0].body, `"guard_s":38.1`) ||
+		!strings.Contains(s.hits[0].body, `"schema":4`) || !strings.Contains(s.hits[0].body, `"guard_s":38.1`) ||
 		!strings.Contains(s.hits[0].body, `"next_due":`) {
-		t.Fatalf("renvoi du bilan de version 3 : %+v", s.hits)
+		t.Fatalf("renvoi du bilan de version 4 : %+v", s.hits)
 	}
 }
 

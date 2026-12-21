@@ -76,6 +76,7 @@ Usage :
   kura-agent verify   --last [--json]
   kura-agent certificate --last | --list | --public-key [--json]
   kura-agent certificate --verify FICHIER [--key CLÉ] [--json]
+  kura-agent vss test [--config FICHIER]
   kura-agent version
 
 Commandes :
@@ -129,6 +130,10 @@ Commandes :
                signature (--key : clé publique donnée, sans droits) ; console
                d'administration. Codes : 0 ok · 2 signature invalide · 3 aucun certificat
                4 refusé · 7 clé de signature absente
+  vss          test : prend et libère un cliché VSS de chaque volume des sources, liste
+               les writers et leur état, et l'espace des clichés de chaque volume (Windows,
+               console d'administration). Codes : 0 ok · 1 avertissement (espace des
+               clichés sous 5 %) · 2 cliché impossible · 3 configuration
   version      affiche la version
 
 Codes de sortie de run : 0 OK · 1 avertissement · 2 erreur · 3 configuration invalide
@@ -178,6 +183,8 @@ func main() {
 		code = cmdVerify(os.Args[2:])
 	case "certificate":
 		code = cmdCertificate(os.Args[2:])
+	case "vss":
+		code = cmdVSS(os.Args[2:])
 	case "version", "--version", "-v":
 		fmt.Printf("kura-agent %s (commit %s, compilé le %s)\n", version, commit, date)
 	case "help", "--help", "-h":
@@ -526,6 +533,7 @@ func runValidate(path string, mode validateMode, out io.Writer) int {
 	for _, w := range cfg.Warnings() {
 		printf("ATTENTION %s\n", w)
 	}
+	validateVSS(cfg, systemVSS, printf)
 	if cfg.Verify != nil {
 		st, _ := state.Read(paths.StatusFile())
 		last, _ := verify.ReadLast(paths.VerifyFile())
@@ -786,8 +794,12 @@ func printSummary(w io.Writer, st *state.Status) {
 	if st.State != "running" && st.DurationS > 0 {
 		fmt.Fprintf(w, "  durée %s", report.HumanSeconds(st.DurationS))
 		if ph := st.Phases; ph != nil {
-			fmt.Fprintf(w, " (pré-tâches %s, préparations %s, jobs %s, post-tâches %s)", report.HumanSeconds(ph.PreTasksS),
+			fmt.Fprintf(w, " (pré-tâches %s, préparations %s, jobs %s, post-tâches %s", report.HumanSeconds(ph.PreTasksS),
 				report.HumanSeconds(ph.PrepareS), report.HumanSeconds(ph.JobsS), report.HumanSeconds(ph.PostTasksS))
+			if ph.SnapshotS > 0 {
+				fmt.Fprintf(w, ", clichés %s", report.HumanSeconds(ph.SnapshotS))
+			}
+			fmt.Fprint(w, ")")
 		}
 		fmt.Fprintln(w)
 	}
@@ -861,6 +873,12 @@ func printSummary(w io.Writer, st *state.Status) {
 		fmt.Fprintf(w, "  job %-10s %-24s envois %d · suppressions %d · %.0f s", j.ID, label(j.Result), j.Uploaded, j.Deleted, j.DurationS)
 		if j.Attempts > 1 {
 			fmt.Fprintf(w, " · %d tentatives", j.Attempts)
+		}
+		switch j.Snapshot {
+		case state.SnapshotVSS:
+			fmt.Fprint(w, " · cliché VSS")
+		case state.SnapshotLive:
+			fmt.Fprint(w, " · lecture directe")
 		}
 		if j.Message != "" {
 			fmt.Fprintf(w, "\n             %s", j.Message)

@@ -56,8 +56,12 @@ func Details(st *state.Status, cfg *config.Config, susp *state.Suspension, now t
 	}
 	fmt.Fprintf(&b, "Durée : %s", report.HumanSeconds(dur))
 	if ph := st.Phases; ph != nil {
-		fmt.Fprintf(&b, " (pré-tâches %s, préparations %s, jobs %s, post-tâches %s)", report.HumanSeconds(ph.PreTasksS),
+		fmt.Fprintf(&b, " (pré-tâches %s, préparations %s, jobs %s, post-tâches %s", report.HumanSeconds(ph.PreTasksS),
 			report.HumanSeconds(ph.PrepareS), report.HumanSeconds(ph.JobsS), report.HumanSeconds(ph.PostTasksS))
+		if ph.SnapshotS > 0 {
+			fmt.Fprintf(&b, ", clichés %s", report.HumanSeconds(ph.SnapshotS))
+		}
+		b.WriteString(")")
 	}
 	b.WriteString("\n")
 	if st.LastSuccess != nil && !st.LastSuccess.Equal(*st.EndedAt) {
@@ -84,6 +88,26 @@ func Details(st *state.Status, cfg *config.Config, susp *state.Suspension, now t
 				}
 				fmt.Fprintf(&b, "  %s : %s\n", name, firstLine(j.Message))
 			}
+		}
+		// Clichés VSS (EVO-06) : quels jobs ont lu un cliché, lesquels le disque vivant.
+		var fromSnap, live []string
+		for _, j := range st.Jobs {
+			name := j.Name
+			if name == "" {
+				name = j.ID
+			}
+			switch j.Snapshot {
+			case state.SnapshotVSS:
+				fromSnap = append(fromSnap, name)
+			case state.SnapshotLive:
+				live = append(live, name)
+			}
+		}
+		if len(fromSnap) > 0 {
+			fmt.Fprintf(&b, "  Lus dans un cliché VSS : %s\n", strings.Join(fromSnap, ", "))
+		}
+		if len(live) > 0 {
+			fmt.Fprintf(&b, "  Lus en direct : %s\n", strings.Join(live, ", "))
 		}
 	}
 	if len(st.Prepares) > 0 {

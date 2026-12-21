@@ -6,6 +6,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"time"
 )
 
 // FieldError est une erreur rattachée à un champ de la configuration.
@@ -62,6 +63,18 @@ func (c *Config) Validate(opt ValidateOptions) error {
 
 	if c.Version != CurrentVersion {
 		add("version", "version %d non prise en charge (attendu : %d)", c.Version, CurrentVersion)
+	}
+	if v := c.VSS; v != nil {
+		switch v.OnFailure {
+		case "", VSSReadLive, VSSError:
+		default:
+			add("vss.on_failure", "%q : read_live ou error attendu", v.OnFailure)
+		}
+		if v.Timeout.Duration < 0 {
+			add("vss.timeout", "durée négative")
+		} else if v.Timeout.Duration > 30*time.Minute {
+			add("vss.timeout", "%s : 30 min au plus", v.Timeout)
+		}
 	}
 
 	// profile
@@ -327,6 +340,12 @@ func (c *Config) Validate(opt ValidateOptions) error {
 			if l.MaxFiles < 0 {
 				add(f+".locked_files.max_files", "valeur négative")
 			}
+		}
+		if j.VSS != nil && *j.VSS && (c.VSS == nil || !c.VSS.Enabled) {
+			add(f+".vss", "sans effet : vss.enabled n'est pas vrai (seul vss: false se règle par job)")
+		}
+		if j.VSS != nil && *j.VSS && j.Prepare != "" {
+			add(f+".vss", "sans effet : la source est le résultat d'une préparation")
 		}
 		if j.DependsOnPreTask != "" && !preProcesses[strings.ToLower(j.DependsOnPreTask)] {
 			add(f+".depends_on_pre_task", "aucune pré-tâche ne ferme %q", j.DependsOnPreTask)

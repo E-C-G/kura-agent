@@ -37,6 +37,54 @@ type Config struct {
 	Update     Update     `yaml:"update"`
 	// Verify : test de restauration (kura-agent verify) ; nil : section absente.
 	Verify *Verify `yaml:"verify"`
+	// VSS : clichés VSS sous Windows (EVO-06) ; nil : section absente, lecture directe.
+	VSS *VSS `yaml:"vss"`
+}
+
+// VSS règle les clichés VSS (Windows) : les sources des jobs sont lues dans un cliché
+// pris juste avant la synchronisation, et non sur le disque vivant.
+type VSS struct {
+	// Enabled : faux par défaut ; le modèle Windows de kura-ctl l'active.
+	Enabled bool `yaml:"enabled"`
+	// Timeout : délai de création d'un jeu de clichés ; défaut 2 min.
+	Timeout Duration `yaml:"timeout"`
+	// OnFailure : cliché impossible (service arrêté, délai, espace) ; read_live (défaut) :
+	// lecture directe et job en avertissement ; error : job en erreur.
+	OnFailure string `yaml:"on_failure"`
+}
+
+// Comportements d'un cliché impossible (vss.on_failure).
+const (
+	VSSReadLive = "read_live"
+	VSSError    = "error"
+)
+
+// DefaultVSSTimeout : délai de création d'un jeu de clichés quand vss.timeout est vide.
+const DefaultVSSTimeout = 2 * time.Minute
+
+// SnapshotJob dit si le job lit sa source dans un cliché : section vss activée, job
+// sans vss: false, et source qui n'est pas le résultat d'une préparation.
+func (c *Config) SnapshotJob(j Job) bool {
+	if c.VSS == nil || !c.VSS.Enabled || j.Prepare != "" {
+		return false
+	}
+	return j.VSS == nil || *j.VSS
+}
+
+// VSSFailure renvoie vss.on_failure, read_live par défaut.
+func (c *Config) VSSFailure() string {
+	if c.VSS == nil || c.VSS.OnFailure == "" {
+		return VSSReadLive
+	}
+	return c.VSS.OnFailure
+}
+
+// VSSTimeout renvoie vss.timeout, 2 min par défaut.
+func (c *Config) VSSTimeout() time.Duration {
+	if c.VSS == nil || c.VSS.Timeout.Duration <= 0 {
+		return DefaultVSSTimeout
+	}
+	return c.VSS.Timeout.Duration
 }
 
 // Update règle la recherche des nouvelles versions de l'agent (kura-agent self-update).
@@ -227,6 +275,9 @@ type Job struct {
 	// ouverte par un logiciel…) sans mettre le job en échec ; nil : tout fichier
 	// verrouillé compte comme aujourd'hui.
 	LockedFiles *LockedFiles `yaml:"locked_files"`
+	// VSS : false, le job lit sa source en direct même quand vss.enabled est vrai ;
+	// nil ou true : il suit vss.enabled (EVO-06).
+	VSS *bool `yaml:"vss"`
 
 	// Prepare : id de la préparation dont le job envoie le résultat (source
 	// ${STAGING:<id>}) ; vide pour un job ordinaire. Rempli par Expand.

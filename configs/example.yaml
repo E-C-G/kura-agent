@@ -36,6 +36,15 @@ post_tasks:
     process: outlook.exe
     only_if_was_running: true
 
+# Facultatif (Windows) : les sources sont lues dans un cliché VSS pris juste avant la
+# synchronisation ; un fichier ouvert en exclusif part tel qu'il était à cet instant.
+# Cliché impossible : lecture directe et avertissement (on_failure: error pour une erreur).
+# Un job avec « vss: false » lit en direct.
+# vss:
+#   enabled: true
+#   timeout: 2m
+#   on_failure: read_live
+
 jobs:
   - id: data
     name: Données serveur

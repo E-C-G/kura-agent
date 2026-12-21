@@ -76,9 +76,11 @@ func TestLastLineWithDuration(t *testing.T) {
 func TestDetailsMenuAndText(t *testing.T) {
 	end := now.Add(-11 * time.Hour)
 	st := lowDiskStatus(end)
-	st.Phases = &state.Phases{PreTasksS: 12, PrepareS: 240, JobsS: 778, PostTasksS: 3}
-	st.Jobs = []state.JobStatus{{ID: "data", Name: "Données", Result: state.ResultOK, Uploaded: 214, Deleted: 3, Attempts: 1, DurationS: 612},
-		{ID: "outlook", Name: "Outlook alice", Result: state.ResultWarning, Uploaded: 2, Skipped: 1, Attempts: 3, DurationS: 166, Message: "1 fichier(s) ignoré(s)"}}
+	st.Phases = &state.Phases{PreTasksS: 12, PrepareS: 240, JobsS: 778, PostTasksS: 3, SnapshotS: 5}
+	st.Jobs = []state.JobStatus{{ID: "data", Name: "Données", Result: state.ResultOK, Uploaded: 214, Deleted: 3, Attempts: 1, DurationS: 612,
+		Snapshot: state.SnapshotVSS},
+		{ID: "outlook", Name: "Outlook alice", Result: state.ResultWarning, Uploaded: 2, Skipped: 1, Attempts: 3, DurationS: 166, Message: "1 fichier(s) ignoré(s)",
+			Snapshot: state.SnapshotLive}}
 	st.Prepares = []state.PrepareStatus{{ID: "compta-db", Type: "db_export", Result: state.ResultOK, DurationS: 41}}
 	st.PreTasks = []state.PreTaskStatus{{Process: "outlook.exe", Result: state.ResultOK, Found: 1, Closed: 1, Graceful: 1, Postponed: 2}}
 	st.Machine = &state.Machine{OS: "windows", OSName: "Windows 11 Pro 24H2"}
@@ -96,7 +98,8 @@ func TestDetailsMenuAndText(t *testing.T) {
 	txt := Details(st, cfg(), nil, now)
 	for _, want := range []string{
 		"Sauvegarde " + st.RunID + " : OK (code 0)",
-		"Durée : 17 min 13 s (pré-tâches 12 s, préparations 4 min 0 s, jobs 12 min 58 s, post-tâches 3 s)",
+		"Durée : 17 min 13 s (pré-tâches 12 s, préparations 4 min 0 s, jobs 12 min 58 s, post-tâches 3 s, clichés 5 s)",
+		"Lus dans un cliché VSS : Données\n", "Lus en direct : Outlook alice\n",
 		"Données", "Outlook alice", "Tentatives",
 		"compta-db (db_export) : OK, 41 s",
 		"outlook.exe : OK, 1 trouvé(s), 1 fermé(s) (dont 1 depuis l'icône), 2 report(s) accordé(s)",
