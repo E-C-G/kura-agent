@@ -54,10 +54,18 @@ func (f *fakeSnapshots) Create(_ context.Context, volumes []string, timeout time
 	f.mu.Unlock()
 	dev := filepath.Join(f.root, fmt.Sprintf("cliche%d", n))
 	err := filepath.WalkDir(f.root, func(p string, d fs.DirEntry, err error) error {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil // fichier d'état temporaire déjà renommé
+		}
 		if err != nil {
 			return err
 		}
 		rel, _ := filepath.Rel(f.root, p)
+		// Les fichiers temporaires de state.WriteAtomic s'écrivent pendant la copie
+		// (verrouillés sous Windows) : un vrai cliché les fige, la copie les ignore.
+		if strings.HasPrefix(d.Name(), ".state-") {
+			return nil
+		}
 		if strings.HasPrefix(rel, "cliche") || strings.HasPrefix(rel, "logs") || strings.HasPrefix(rel, "staging") {
 			return fs.SkipDir
 		}
@@ -68,6 +76,9 @@ func (f *fakeSnapshots) Create(_ context.Context, volumes []string, timeout time
 			return nil
 		}
 		b, err := os.ReadFile(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
 		}
