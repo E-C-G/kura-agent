@@ -42,11 +42,21 @@ type snapUser struct {
 	source string
 }
 
-func jobKey(id string) string { return "job:" + id }
+func jobKey(id string) string     { return "job:" + id }
+func prepareKey(id string) string { return "prepare:" + id }
 
-// snapshotUsers : jobs de la liste qui lisent leur source dans un cliché.
-func (r *run) snapshotUsers(jobs []config.Job) []snapUser {
+// snapshotUsers : jobs de la liste qui lisent leur source dans un cliché, et
+// préparations (zip, gpg et age avec source) prises au même départ : archive et
+// synchronisation datent du même instant.
+func (r *run) snapshotUsers(jobs []config.Job, prepares []config.Prepare) []snapUser {
 	var out []snapUser
+	if !r.opt.DryRun { // simulation : les préparations ne tournent pas
+		for _, p := range prepares {
+			if r.cfg.SnapshotPrepare(p) {
+				out = append(out, snapUser{key: prepareKey(p.ID), source: p.Source})
+			}
+		}
+	}
 	for _, j := range jobs {
 		if j.Unavailable == "" && r.cfg.SnapshotJob(j) {
 			out = append(out, snapUser{key: jobKey(j.ID), source: j.Source})
@@ -159,8 +169,10 @@ func (r *run) releaseSnapshots() {
 }
 
 // reading renvoie la lecture dans un cliché d'un job ; false : lecture directe.
-func (r *run) reading(j config.Job) (vss.Mapping, bool) {
-	u := r.snaps[jobKey(j.ID)]
+func (r *run) reading(j config.Job) (vss.Mapping, bool) { return r.readingKey(jobKey(j.ID)) }
+
+func (r *run) readingKey(key string) (vss.Mapping, bool) {
+	u := r.snaps[key]
 	if u == nil || u.mapping.Read == "" || u.group == nil {
 		return vss.Mapping{}, false
 	}
@@ -170,39 +182,46 @@ func (r *run) reading(j config.Job) (vss.Mapping, bool) {
 // snapshotStart renseigne le bilan du job (snapshot, snapshot_error) et dit s'il doit
 // s'arrêter : cliché impossible avec vss.on_failure: error.
 func (r *run) snapshotStart(j config.Job, js *state.JobStatus) (stop bool) {
-	u := r.snaps[jobKey(j.ID)]
+	return r.snapshotState(jobKey(j.ID), "job "+j.ID, &js.Snapshot, &js.SnapshotError, &js.Result, &js.Message)
+}
+
+// snapshotState fait de même pour un job ou une préparation.
+func (r *run) snapshotState(key, what string, snap, snapErr, result, message *string) (stop bool) {
+	u := r.snaps[key]
 	switch {
 	case u == nil:
 		if r.cfg.VSS != nil && r.cfg.VSS.Enabled {
-			js.Snapshot = state.SnapshotLive // vss: false, ou source d'une préparation
+			*snap = state.SnapshotLive // vss: false, ou source d'une préparation
 		}
 		return false
 	case u.failure != "":
-		js.Snapshot, js.SnapshotError = state.SnapshotLive, u.failure
+		*snap, *snapErr = state.SnapshotLive, u.failure
 		if r.cfg.VSSFailure() == config.VSSError {
-			js.Result, js.Message = state.ResultError, "cliché impossible : "+u.failure
-			r.log.Error("job en erreur : cliché impossible (vss.on_failure: error)", "job", j.ID, "err", u.failure)
+			*result, *message = state.ResultError, "cliché impossible : "+u.failure
+			r.log.Error(what+" en erreur : cliché impossible (vss.on_failure: error)", "err", u.failure)
 			return true
 		}
 		return false
 	case u.live:
-		js.Snapshot = state.SnapshotLive
+		*snap = state.SnapshotLive
 		return false
 	}
-	js.Snapshot = state.SnapshotVSS
+	*snap = state.SnapshotVSS
 	return false
 }
 
 // snapshotEnd : cliché impossible et lecture directe : le job finit au mieux en
 // avertissement, en disant pourquoi.
-func snapshotEnd(js *state.JobStatus) {
-	if js.SnapshotError == "" || js.Result == state.ResultError && strings.HasPrefix(js.Message, "cliché impossible") {
+func snapshotEnd(js *state.JobStatus) { snapshotWarn(js.SnapshotError, &js.Result, &js.Message) }
+
+func snapshotWarn(snapErr string, result, message *string) {
+	if snapErr == "" || *result == state.ResultError && strings.HasPrefix(*message, "cliché impossible") {
 		return
 	}
-	switch js.Result {
+	switch *result {
 	case state.ResultOK, state.ResultWarning:
-		js.Result = state.ResultWarning
-		js.Message = joinMessages("cliché impossible : "+js.SnapshotError+" ; lecture directe", js.Message)
+		*result = state.ResultWarning
+		*message = joinMessages("cliché impossible : "+snapErr+" ; lecture directe", *message)
 	}
 }
 

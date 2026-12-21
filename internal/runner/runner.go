@@ -274,15 +274,13 @@ func Run(ctx context.Context, cfg *config.Config, opt Options, d Deps) (state.St
 	r.initHolds(jobs)
 	r.recoverPaused(runCtx)
 	r.stagingReady = r.openStaging(jobs)
-	for _, id := range r.neededPrepares(jobs) {
-		if p, _ := cfg.PrepareByID(id); r.prepareDep(p) == "" {
-			r.runPrepare(runCtx, p, nil)
-		}
-	}
 	ordered := r.independentFirst(jobs)
-	// Clichés VSS : un jeu au départ des jobs qui n'attendent aucune pré-tâche, un
-	// second pour ceux qui en attendent une, pris une fois la pré-tâche finie.
+	// Clichés VSS : un jeu au départ des jobs qui n'attendent aucune pré-tâche, pris
+	// avant les préparations qu'ils envoient (archive et synchronisation du même
+	// instant) ; un second pour ceux qui attendent une pré-tâche, et leurs
+	// préparations, pris une fois la pré-tâche finie.
 	var first, second []config.Job
+	var firstPrep, secondPrep []config.Prepare
 	for _, j := range ordered {
 		if r.waitsForPreTask(j) {
 			second = append(second, j)
@@ -290,7 +288,21 @@ func Run(ctx context.Context, cfg *config.Config, opt Options, d Deps) (state.St
 			first = append(first, j)
 		}
 	}
-	r.takeSnapshots(runCtx, r.snapshotUsers(first))
+	for _, id := range r.neededPrepares(jobs) {
+		if p, ok := cfg.PrepareByID(id); ok && r.stagingReady == nil {
+			if r.prepareDep(p) == "" {
+				firstPrep = append(firstPrep, p)
+			} else {
+				secondPrep = append(secondPrep, p)
+			}
+		}
+	}
+	r.takeSnapshots(runCtx, r.snapshotUsers(first, firstPrep))
+	for _, id := range r.neededPrepares(jobs) {
+		if p, _ := cfg.PrepareByID(id); r.prepareDep(p) == "" {
+			r.runPrepare(runCtx, p, nil)
+		}
+	}
 	secondTaken := false
 	for i, j := range ordered {
 		if r.waitsForPreTask(j) {
@@ -304,7 +316,13 @@ func Run(ctx context.Context, cfg *config.Config, opt Options, d Deps) (state.St
 						ready = append(ready, sj)
 					}
 				}
-				r.takeSnapshots(runCtx, r.snapshotUsers(ready))
+				var readyPrep []config.Prepare
+				for _, sp := range secondPrep {
+					if preOK[strings.ToLower(r.prepareDep(sp))] {
+						readyPrep = append(readyPrep, sp)
+					}
+				}
+				r.takeSnapshots(runCtx, r.snapshotUsers(ready, readyPrep))
 			}
 		}
 		if j.Prepare != "" {
@@ -747,9 +765,13 @@ func (r *run) runPrepare(ctx context.Context, p config.Prepare, preOK map[string
 			inputFailed = in.ID
 		}
 	}
+	defer r.doneWithSnapshot(prepareKey(p.ID))
 	ps := state.PrepareStatus{ID: p.ID, Type: p.Type, Result: state.ResultOK}
 	dep := r.prepareDep(p)
+	snapStop := !r.opt.DryRun && r.snapshotState(prepareKey(p.ID), "préparation "+p.ID, &ps.Snapshot, &ps.SnapshotError, &ps.Result, &ps.Message)
 	switch {
+	case snapStop:
+		// Cliché impossible, vss.on_failure: error : rien n'est archivé.
 	case r.opt.DryRun:
 		ps.Message = "simulation : préparation non exécutée"
 	case ctx.Err() != nil:
@@ -769,13 +791,38 @@ func (r *run) runPrepare(ctx context.Context, p config.Prepare, preOK map[string
 			defer f.Close()
 			out = f
 		}
-		ps = prepare.Run(ctx, r.cfg, p, prepare.Deps{
-			Exec: r.d.PrepareExec, StagingDir: r.d.StagingDir, AgentDirs: r.d.AgentDirs,
+		// Dans un cliché, la préparation lit le même dossier dans le cliché ; les
+		// dossiers de l'agent s'y reconnaissent par leur chemin dans le cliché (leur
+		// identité de fichier y diffère), et ses messages reviennent au chemin d'origine.
+		pr, agentDirs := p, r.d.AgentDirs
+		m, snap := r.readingKey(prepareKey(p.ID))
+		var mapper *lineMapper
+		if snap {
+			pr.Source = m.Read
+			agentDirs = append([]string(nil), r.d.AgentDirs...)
+			for _, a := range r.d.AgentDirs {
+				if ra := m.ToRead(a); ra != a {
+					agentDirs = append(agentDirs, ra)
+				}
+			}
+			mapper = newLineMapper(out, m.ToOriginal)
+			out = mapper
+			r.log.Info("source de la préparation lue dans le cliché VSS", "préparation", p.ID, "source", m.Original, "cliché", m.Read)
+		}
+		snapState, snapErr := ps.Snapshot, ps.SnapshotError
+		ps = prepare.Run(ctx, r.cfg, pr, prepare.Deps{
+			Exec: r.d.PrepareExec, StagingDir: r.d.StagingDir, AgentDirs: agentDirs,
 			CheckTool: r.d.PrepareCheckTool, Out: out, Log: r.log, Now: r.d.Now,
 			FreeSpace: r.d.FreeSpace, Copied: func() { r.releasePrepareHold(p) },
 			LastSize: r.st.PrepareLastSize[p.ID], Secret: r.d.Secret,
 			Docker: r.d.Docker, CheckSocket: r.d.CheckSocket, PausedFile: r.d.PausedFile,
 		})
+		if mapper != nil {
+			mapper.Flush()
+			ps.Message = m.ToOriginal(ps.Message)
+		}
+		ps.Snapshot, ps.SnapshotError = snapState, snapErr
+		snapshotWarn(ps.SnapshotError, &ps.Result, &ps.Message)
 		if ps.Result == state.ResultOK || ps.Result == state.ResultWarning {
 			r.update(func(st *state.Status) {
 				if st.PrepareLastSize == nil {

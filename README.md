@@ -31,7 +31,7 @@ Console d'administration associée : [E-C-G/kura-ctl](https://github.com/E-C-G/k
 | 15 | Fréquence et filtre par job (EVO-01) : `include`, `every`, `days`, résultat `not_due`, `run --all`, retard par job, schéma 3 du webhook | **fait** |
 | 16 | Certificat de PRA (EVO-22) : clé de signature Ed25519 du poste remise par le paquet `.kura` (secret `ed25519`, paquet « clé de signature seule »), format `kura-pra` v1 (`pkg/pra`), `verify --certificate` et `verify.certificate`, `kura-agent certificate`, RPO et RTO, bilan (lot 1) ; import, PDF et alertes dans la console kura-ctl (lots 2 à 4) | lot 1 **fait** |
 | 17 | Durcissements (EVO-37 à 41) : test de restauration sans « ok » sans fichier relu ni quarantaine lue, certificat signé à la fin du test seulement, contenu non relu signalé ; écritures qui ne suivent jamais un lien dans les dossiers de l'agent ; suspension toujours signalée, affaiblissements complétés, canal de l'icône réservé à l'agent ; noms de bases, adresses internes du bilan, CLI AWS hors PATH, recompte du garde-fou, numéro du certificat, `KURA_DEV` sous root, simulation de l'éditeur, actions épinglées | **fait** |
-| 18 | Clichés VSS sous Windows (EVO-06) : section `vss`, sources des jobs lues dans un cliché sans writers pris juste avant la synchronisation (second jeu après la pré-tâche), chemins d'origine dans tout ce qui s'affiche, lecture directe et avertissement si le cliché est impossible, `snapshot` au bilan et schéma 4 du webhook, `kura-agent vss test`, contrôles de `validate` (lot 1) ; préparations `zip`, `gpg` et `age` lues dans le même jeu que les jobs (lot 2) ; modèle Windows et page du poste dans la console kura-ctl (lot 3) | lot 1 **fait** |
+| 18 | Clichés VSS sous Windows (EVO-06) : section `vss`, sources des jobs lues dans un cliché sans writers pris juste avant la synchronisation (second jeu après la pré-tâche), chemins d'origine dans tout ce qui s'affiche, lecture directe et avertissement si le cliché est impossible, `snapshot` au bilan et schéma 4 du webhook, `kura-agent vss test`, contrôles de `validate` (lot 1) ; préparations `zip`, `gpg` et `age` lues dans le même jeu que les jobs (lot 2) ; modèle Windows et page du poste dans la console kura-ctl (lot 3) | lots 1 et 2 **faits** |
 
 Commandes disponibles : `run`, `validate`, `status`, `history`, `credentials`, `import`, `install`, `config`,
 `uninstall`, `suspend`, `tray`, `self-update`, `restore`, `verify`, `certificate`, `vss`, `version`.
@@ -715,7 +715,8 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
 - `prepares` (seulement si des préparations ont tourné) : `id`, `type`, `result`, `files`, `size`
   (octets), `message` ; depuis le schéma 2, `duration_s`, `databases` (`db_export`), et pour
   `docker_volume` `pause_s` (temps de gel des conteneurs), `paused` (conteneurs gelés), `volumes`
-  (`name`, `size`, `entries`).
+  (`name`, `size`, `entries`) ; depuis le schéma 4, `snapshot` et `snapshot_error` (`zip`, `gpg`
+  et `age` avec `source` lus dans un cliché VSS).
 - **Schéma 2** (agent 0.24 et suivants) : `schema` vaut 2 ; un bilan sans `schema` est de la
   version 1. Aucun champ de la version 1 n'est renommé, retiré ni changé de type : un scénario
   Make ou n8n existant continue de fonctionner. Champs ajoutés :
@@ -752,8 +753,9 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
   activée (voir [Clichés VSS](#clichés-vss-windows)), `jobs[].snapshot` (`vss` : source lue
   dans un cliché ; `live` : lue en direct, par `vss: false`, volume sans clichés ou cliché
   impossible), `jobs[].snapshot_error` (pourquoi le cliché a été impossible) et
-  `phases.snapshot_s` (création et libération des clichés). Sans section `vss`, ces champs
-  sont absents.
+  `phases.snapshot_s` (création et libération des clichés), et les mêmes `snapshot` et
+  `snapshot_error` pour les préparations qui lisent un dossier du poste (`prepares[]`). Sans
+  section `vss`, ces champs sont absents.
 - **Confidentialité.** Le bilan part chez un tiers et se limite au suivi : nom de la machine,
   système et version, architecture, date de démarrage, lettres de lecteur ou points de montage,
   espace libre, durées, noms des jobs et des processus fermés. Jamais d'adresse IP ou MAC, de
@@ -1201,8 +1203,9 @@ jobs:
 ```
 
 - **Un jeu de clichés par départ de jobs.** Au départ des jobs qui n'attendent aucune
-  pré-tâche, l'agent prend en une fois un cliché de chaque volume de leurs sources (même
-  instant pour tous les volumes). Les jobs marqués `depends_on_pre_task` reçoivent un second
+  pré-tâche, avant les préparations, l'agent prend en une fois un cliché de chaque volume de
+  leurs sources et de celles des préparations `zip`, `gpg` et `age` (même instant pour tous les
+  volumes). Les jobs marqués `depends_on_pre_task` reçoivent un second
   jeu, pris une fois la pré-tâche finie : leur cliché est pris Outlook fermé (aucun cliché pour
   un job sauté). Chaque jeu est libéré dès que le dernier job qui le lit a fini, nouvelles
   tentatives comprises.
@@ -1379,6 +1382,15 @@ jobs:
   relue en entier (sommes CRC) et ne doit rien contenir d'autre ; avec `on_locked: fail`, aucun
   fichier ne doit manquer (fichier ou dossier illisible, nom impossible à passer à l'outil). Prévoir
   dans le dossier de données deux fois la taille de la source le temps de l'archive.
+- **Clichés VSS** (Windows, `vss.enabled`) : la source d'un `zip`, et celle d'un `gpg` ou d'un
+  `age` avec `source`, se lit dans un cliché pris avant les préparations et partagé avec les jobs
+  qui démarrent en même temps : archive et synchronisation datent du même instant. Une
+  préparation qui attend une pré-tâche lit le second jeu, pris Outlook fermé. Dans le cliché, un
+  fichier ouvert en exclusif se lit : `on_locked` ne sert plus que les nuits où le cliché est
+  impossible (lecture directe, préparation en avertissement « cliché impossible : … ; lecture
+  directe », ou en erreur avec `vss.on_failure: error`). Les dossiers de l'agent restent hors de
+  l'archive, reconnus aussi dans le cliché. `prepares[].snapshot` et `snapshot_error` au bilan,
+  comme pour les jobs.
 - **Espace disque.** La zone de préparation est sur le disque du dossier de données (`C:` sous
   Windows) : l'agent y garde toujours 2 Go libres. En dessous au départ, la préparation ne commence
   pas ; en cours de copie ou d'archive (contrôle toutes les 2 s), elle s'arrête, l'outil est arrêté,

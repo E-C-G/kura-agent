@@ -71,6 +71,19 @@ func (c *Config) SnapshotJob(j Job) bool {
 	return j.VSS == nil || *j.VSS
 }
 
+// SnapshotPrepare dit si la préparation lit sa source dans un cliché : section vss
+// activée, et préparation qui lit un dossier du poste (zip, ou gpg et age avec source).
+func (c *Config) SnapshotPrepare(p Prepare) bool {
+	if c.VSS == nil || !c.VSS.Enabled || p.Source == "" {
+		return false
+	}
+	switch p.Type {
+	case PrepareZip, PrepareGPG, PrepareAge:
+		return true
+	}
+	return false
+}
+
 // VSSFailure renvoie vss.on_failure, read_live par défaut.
 func (c *Config) VSSFailure() string {
 	if c.VSS == nil || c.VSS.OnFailure == "" {

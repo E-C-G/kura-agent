@@ -153,6 +153,10 @@ type PrepareStatus struct {
 	PauseS    float64        `json:"pause_s,omitempty"`
 	DurationS float64        `json:"duration_s"`
 	Message   string         `json:"message,omitempty"`
+	// Snapshot, SnapshotError : comme pour un job, source lue dans un cliché VSS (zip,
+	// gpg et age avec source ; EVO-06).
+	Snapshot      string `json:"snapshot,omitempty"`
+	SnapshotError string `json:"snapshot_error,omitempty"`
 }
 
 // VolumeStatus : un volume Docker archivé.

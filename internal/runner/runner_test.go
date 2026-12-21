@@ -145,6 +145,7 @@ type bench struct {
 	diskUsage   func(string) (string, uint64, uint64, error) // espace libre ; nil : vrai disque
 	snaps       vss.Snapshotter                              // clichés ; nil : ceux du système
 	volumeOf    func(string) (vss.Volume, error)             // volume d'une source ; nil : système
+	agentDirs   []string                                     // dossiers de l'agent, jamais archivés
 }
 
 func newBench(t *testing.T) *bench {
@@ -214,6 +215,7 @@ func (b *bench) run(ctx context.Context, opt Options) state.Status {
 		Now:           b.now,
 		Snapshots:     b.snaps,
 		VolumeOf:      b.volumeOf,
+		AgentDirs:     b.agentDirs,
 	})
 	if err != nil {
 		b.t.Fatal(err)

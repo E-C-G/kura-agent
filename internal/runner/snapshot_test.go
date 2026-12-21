@@ -26,6 +26,7 @@ type fakeSnapshots struct {
 	mu     sync.Mutex
 	root   string // « volume » unique du banc
 	err    error  // erreur de Create ; nil : succès
+	after  func() // appelé après chaque création (la source change ensuite)
 	n      int
 	events []string
 }
@@ -57,7 +58,7 @@ func (f *fakeSnapshots) Create(_ context.Context, volumes []string, timeout time
 			return err
 		}
 		rel, _ := filepath.Rel(f.root, p)
-		if strings.HasPrefix(rel, "cliche") || strings.HasPrefix(rel, "logs") {
+		if strings.HasPrefix(rel, "cliche") || strings.HasPrefix(rel, "logs") || strings.HasPrefix(rel, "staging") {
 			return fs.SkipDir
 		}
 		if d.IsDir() {
@@ -76,6 +77,9 @@ func (f *fakeSnapshots) Create(_ context.Context, volumes []string, timeout time
 		return nil, err
 	}
 	f.note(fmt.Sprintf("création %d %v", n, volumes))
+	if f.after != nil {
+		f.after()
+	}
 	return &fakeSet{f: f, n: n, snap: vss.Snapshot{Volume: f.root + "/", Device: dev}}, nil
 }
 

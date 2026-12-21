@@ -97,6 +97,10 @@ type PreparePart struct {
 	Paused    []string             `json:"paused,omitempty"`  // conteneurs gelés
 	Volumes   []state.VolumeStatus `json:"volumes,omitempty"`
 	Databases []string             `json:"databases,omitempty"`
+
+	// Schéma 4 : zip, gpg et age avec source lus dans un cliché VSS (comme jobs[]).
+	Snapshot      string `json:"snapshot,omitempty"`
+	SnapshotError string `json:"snapshot_error,omitempty"`
 }
 
 // JobPart résume un job dans le bilan.
@@ -170,7 +174,8 @@ func NewPayload(st state.Status, full bool, o Options) Payload {
 	for _, pr := range st.Prepares {
 		p.Prepares = append(p.Prepares, PreparePart{ID: pr.ID, Type: pr.Type, Result: pr.Result,
 			Files: pr.Files, Size: pr.Size, Message: pr.Message, DurationS: pr.DurationS,
-			PauseS: pr.PauseS, Paused: pr.Paused, Volumes: pr.Volumes, Databases: pr.Databases})
+			PauseS: pr.PauseS, Paused: pr.Paused, Volumes: pr.Volumes, Databases: pr.Databases,
+			Snapshot: pr.Snapshot, SnapshotError: pr.SnapshotError})
 	}
 	for _, j := range st.Jobs {
 		p.Jobs = append(p.Jobs, JobPart{ID: j.ID, Result: j.Result, Uploaded: j.Uploaded,
