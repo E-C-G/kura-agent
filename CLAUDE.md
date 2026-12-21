@@ -98,6 +98,12 @@ le code `*_windows.go` ne se teste pas ici.
   `--force-deletes` ne force jamais une source vide (`internal/runner/runner_test.go`).
 - **API publique de `pkg/`.** `pkg/config`, `pkg/pack` et `pkg/pra` sont importés par d'autres modules :
   ne pas renommer ni retirer un symbole exporté sans nécessité.
+- **Pour la console.** kura-ctl lit les formats de `pkg/` avec le code de la série de son `go.mod`, et
+  reprend chaque release de kura-agent dans sa version suivante. Toute PR qui touche `pkg/`, les options
+  de `restore` ou `import`, ou le sens d'un réglage (une valeur qui donne désormais un autre résultat)
+  ajoute à sa description une section « Pour la console » : champs ajoutés, retirés ou changés, et ce
+  que kura-ctl doit en faire (modèle de départ, règles, page ou PDF du certificat, rapport). « Rien »
+  si rien ne change pour la console. Reprendre ces sections dans les notes de la release.
 - **Format `.kura`** (`pkg/pack/pack.go`) : `kura-pack` v1, PBKDF2-SHA256 + AES-256-GCM, en-tête en
   données authentifiées (`TestTamperedHeaderRejected`). Tout changement garde la lecture de la v1.
 - **Format de configuration.** `version: 1` seule acceptée, champ inconnu refusé
