@@ -68,6 +68,7 @@ Usage :
   kura-agent tray     [--config FICHIER]
   kura-agent self-update [--check] [--version vX.Y.Z] [--channel stable|beta|pre-release]
                       [--yes] [--json] [--config FICHIER]
+  kura-agent self-update --to-stable [--yes]
   kura-agent self-update --rollback
   kura-agent restore  CHEMIN --versions [--json] [--config FICHIER]
   kura-agent restore  CHEMIN | --all  --list [--at DATE] [--json] [--config FICHIER]
@@ -108,8 +109,9 @@ Commandes :
   tray         icône de la barre de notification (kura-agentw.exe, lancée à l'ouverture de session)
   self-update  installe la dernière version publiée sur GitHub dans le canal du poste
                (update.channel, ou --channel pour cette fois), attestation de release
-               vérifiée, en gardant la précédente (--rollback la remet) ; console
-               d'administration. --check : recherche seule, sans droits (code 3 : disponible)
+               vérifiée, en gardant la précédente (--rollback la remet) ; --to-stable :
+               dernière stable, même plus ancienne ; dans les deux cas, seulement si elle
+               accepte la configuration installée ; console d'administration. --check : recherche seule, sans droits (code 3 : disponible)
   restore      restaure des fichiers depuis le bucket, tels qu'à la dernière sauvegarde
                ou à la date --at (AAAA-MM-JJ ou "AAAA-MM-JJ HH:MM", 90 jours au plus),
                dans un dossier --to absent ou vide, ou à leur place (--in-place : les

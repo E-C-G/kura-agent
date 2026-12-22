@@ -32,7 +32,7 @@ Console d'administration associée : [E-C-G/kura-ctl](https://github.com/E-C-G/k
 | 16 | Certificat de PRA (EVO-22) : clé de signature Ed25519 du poste remise par le paquet `.kura` (secret `ed25519`, paquet « clé de signature seule »), format `kura-pra` v1 (`pkg/pra`), `verify --certificate` et `verify.certificate`, `kura-agent certificate`, RPO et RTO, bilan (lot 1) ; import, PDF et alertes dans la console kura-ctl (lots 2 à 4) | lot 1 **fait** |
 | 17 | Durcissements (EVO-37 à 41) : test de restauration sans « ok » sans fichier relu ni quarantaine lue, certificat signé à la fin du test seulement, contenu non relu signalé ; écritures qui ne suivent jamais un lien dans les dossiers de l'agent ; suspension toujours signalée, affaiblissements complétés, canal de l'icône réservé à l'agent ; noms de bases, adresses internes du bilan, CLI AWS hors PATH, recompte du garde-fou, numéro du certificat, `KURA_DEV` sous root, simulation de l'éditeur, actions épinglées | **fait** |
 | 18 | Clichés VSS sous Windows (EVO-06) : section `vss`, sources des jobs lues dans un cliché sans writers pris juste avant la synchronisation (second jeu après la pré-tâche), chemins d'origine dans tout ce qui s'affiche, lecture directe et avertissement si le cliché est impossible, `snapshot` au bilan et schéma 4 du webhook, `kura-agent vss test`, contrôles de `validate` (lot 1) ; préparations `zip`, `gpg` et `age` lues dans le même jeu que les jobs (lot 2) ; modèle Windows et page du poste dans la console kura-ctl (lot 3) | lots 1 et 2 **faits** |
-| 19 | Canal de mise à jour (EVO-42) : `update.channel` (`stable`, `beta`, `pre-release`), versions `-alpha.N`, `-beta.N`, `-rc.N`, `self-update --channel`, canal affiché par `status` et l'icône, publication des préversions et correctif stable depuis `release/X.Y` (lot 1) ; choix du canal dans la console kura-ctl (lot 3) | lot 1 **fait** |
+| 19 | Canal de mise à jour (EVO-42) : `update.channel` (`stable`, `beta`, `pre-release`), versions `-alpha.N`, `-beta.N`, `-rc.N`, `self-update --channel`, canal affiché par `status` et l'icône, publication des préversions et correctif stable depuis `release/X.Y` (lot 1) ; `self-update --to-stable`, configuration relue par la version visée avant une descente ou un `--rollback` (lot 2) ; choix du canal dans la console kura-ctl (lot 3) | lots 1 et 2 **faits** |
 
 Commandes disponibles : `run`, `validate`, `status`, `history`, `credentials`, `import`, `install`, `config`,
 `uninstall`, `suspend`, `tray`, `self-update`, `restore`, `verify`, `certificate`, `vss`, `version`.
@@ -1681,6 +1681,7 @@ jobs:
 
 ```text
 kura-agent self-update [--version vX.Y.Z] [--channel CANAL] [--yes] [--config FICHIER]   installe (administrateur)
+kura-agent self-update --to-stable [--yes]                             dernière stable, même plus ancienne
 kura-agent self-update --rollback                                      remet la version précédente
 kura-agent self-update --check [--version vX.Y.Z] [--channel CANAL] [--json]   recherche seule, sans droits
 ```
@@ -1746,9 +1747,20 @@ affaiblissement de la protection (EVO-31).
   « version 0.31.0-beta.2 disponible (canal beta) ». `--check --json` ajoute `channel` (absent en
   stable) et `waiting`.
 
-**Retour vers stable.** Le canal remis à `stable`, l'agent garde sa beta, ne reçoit plus de préversion
-et passe à la première stable plus élevée. `status` l'écrit : « 0.31.0-beta.2 installée, en attente de
-la prochaine stable ».
+**Retour vers stable**, de deux façons :
+
+1. attendre (défaut) : le canal remis à `stable`, l'agent garde sa beta, ne reçoit plus de préversion
+   et passe à la première stable plus élevée. `status` l'écrit : « 0.31.0-beta.2 installée, en attente
+   de la prochaine stable » ;
+2. tout de suite : `self-update --to-stable` installe la dernière stable, même plus ancienne. C'est la
+   seule commande qui descend de version ; elle demande une confirmation (`--yes` hors d'un terminal).
+   Elle ne change pas `update.channel` : le remettre à `stable`, sinon le canal repropose ses
+   préversions.
+
+Avant une descente ou un `--rollback`, la version visée relit la configuration installée avec ses
+propres règles, depuis le dossier de travail. Si elle la refuse (champ apparu depuis, par exemple
+`update.channel`), rien n'est remplacé et le message nomme le champ (code 4) : le retirer par
+`config apply`, puis relancer.
 
 Un agent qui ne connaît pas encore `update.channel` refuse une configuration qui contient ce champ
 (`config apply` ne change alors rien) et n'installe aucune préversion : le mettre d'abord à jour en
@@ -1788,7 +1800,8 @@ récent qui connaît la nouvelle autorité :
 Les mises à jour suivantes repassent par `self-update` comme d'habitude.
 
 Codes de sortie : 0 mis à jour, à jour (ou version de développement) · 3 version plus récente
-disponible (`--check`) · 4 refusé (droits, sauvegarde en cours, version, confirmation, espace) ·
+disponible (`--check`) · 4 refusé (droits, sauvegarde en cours, version, confirmation, espace,
+configuration refusée par la version plus ancienne) ·
 5 recherche, téléchargement ou vérification en échec (rien n'est modifié) · 6 nouvelle version en
 échec, ancienne remise · 7 retour arrière impossible : réinstaller la version indiquée à la main.
 

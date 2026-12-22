@@ -195,6 +195,119 @@ func TestSelfUpdatePrereleases(t *testing.T) {
 	}
 }
 
+// --to-stable : seule commande qui descend, après relecture de la configuration par la
+// version visée, lancée depuis le dossier de travail.
+func TestSelfUpdateToStable(t *testing.T) {
+	setup := func() *updateBench {
+		b := newUpdateBench(t, "0.31.0-beta.2")
+		b.latest, b.newVersion = "0.30.0", "0.30.0"
+		return b
+	}
+	b := setup()
+	var finished []string
+	b.u.finish = func(exe string) error { finished = append(finished, exe); return nil }
+	b.u.interactive = true
+	var prompt string
+	b.u.confirm = func(p string) (bool, error) { prompt = p; return true, nil }
+	if code := b.run(updateOptions{toStable: true, channel: "beta"}); code != exitUpdateOK || b.installed() != "0.30.0" {
+		t.Fatalf("code %d, %s\n%s", code, b.installed(), b.out.String())
+	}
+	if len(finished) != 2 || !strings.HasPrefix(finished[0], b.inst.Staging) || finished[1] != b.inst.Exe {
+		t.Fatalf("relectures : %q", finished)
+	}
+	if !strings.Contains(prompt, "plus ancienne") || !strings.Contains(b.out.String(), "suit toujours le canal beta") {
+		t.Fatalf("invite %q\n%s", prompt, b.out.String())
+	}
+	// La beta gardée se remet par --rollback, même canal repassé à stable.
+	if code := b.run(updateOptions{rollback: true}); code != exitUpdateOK || b.installed() != "0.31.0-beta.2" {
+		t.Fatalf("rollback : %d %s\n%s", code, b.installed(), b.out.String())
+	}
+
+	// Sans terminal ni --yes : refus.
+	b = setup()
+	if code := b.run(updateOptions{toStable: true}); code != exitUpdateRefused || b.downloads != 0 {
+		t.Fatalf("sans confirmation : %d\n%s", code, b.out.String())
+	}
+
+	// Configuration refusée par la stable : rien n'est remplacé, le champ est nommé.
+	b = setup()
+	b.finishErr = errors.New("field channel not found")
+	if code := b.run(updateOptions{toStable: true, yes: true}); code != exitUpdateRefused || b.installed() != "0.31.0-beta.2" ||
+		!strings.Contains(b.out.String(), "field channel not found") {
+		t.Fatalf("configuration refusée : %d %s\n%s", code, b.installed(), b.out.String())
+	}
+	if _, err := os.Stat(b.inst.Exe + selfupdate.BackupSuffix); err == nil || b.status().Last != nil || b.status().Journal != nil {
+		t.Fatalf("installation touchée : %+v", b.status())
+	}
+
+	// Stable déjà plus élevée : mise à jour ordinaire.
+	b = setup()
+	b.latest, b.newVersion = "0.31.0", "0.31.0"
+	if code := b.run(updateOptions{toStable: true, yes: true}); code != exitUpdateOK || b.installed() != "0.31.0" {
+		t.Fatalf("montée : %d\n%s", code, b.out.String())
+	}
+}
+
+// --rollback : la version précédente relit la configuration avant d'être remise.
+func TestSelfUpdateRollbackChecksConfig(t *testing.T) {
+	b := newUpdateBench(t, "0.9.0")
+	if code := b.run(updateOptions{yes: true}); code != exitUpdateOK {
+		t.Fatalf("code %d\n%s", code, b.out.String())
+	}
+	b.u.finish = func(exe string) error {
+		if v, _ := b.u.exeVersion(exe); v != "0.9.0" || exe != filepath.Join(b.inst.Staging, "kura-agent.exe") {
+			t.Errorf("relecture par %s (%s)", exe, v)
+		}
+		return errors.New("field channel not found")
+	}
+	if code := b.run(updateOptions{rollback: true}); code != exitUpdateRefused || b.installed() != "0.10.0" ||
+		!strings.Contains(b.out.String(), "field channel not found") {
+		t.Fatalf("configuration refusée : %d %s\n%s", code, b.installed(), b.out.String())
+	}
+	// Rien de perdu : une fois la configuration corrigée, le retour passe.
+	b.u.finish = func(string) error { return nil }
+	if code := b.run(updateOptions{rollback: true}); code != exitUpdateOK || b.installed() != "0.9.0" {
+		t.Fatalf("après correction : %d %s\n%s", code, b.installed(), b.out.String())
+	}
+	if _, err := os.Stat(b.inst.Staging); err == nil {
+		t.Error("dossier de travail resté")
+	}
+}
+
+// Paquet deb : --rollback reprend une préversion alors que le poste suit stable, et ne
+// lance pas dpkg si elle refuse la configuration.
+func TestSelfUpdateRollbackDeb(t *testing.T) {
+	b := newUpdateBench(t, "0.31.0")
+	b.inst.Mode, b.u.goos = selfupdate.ModeDeb, "linux"
+	b.u.writeStatus(selfupdate.Status{Last: &selfupdate.Record{From: "0.31.0-rc.1", To: "0.31.0", Mode: selfupdate.ModeDeb, Result: "ok"}})
+	b.u.debExtract = func(_, dir string) (string, error) {
+		exe := filepath.Join(dir, "kura-agent")
+		writeText(t, exe, "kura-agent 0.31.0-rc.1 (paquet)\n")
+		return exe, nil
+	}
+	check := b.u.check
+	b.u.check = func(ctx context.Context, o selfupdate.Options) (selfupdate.Result, error) {
+		if o.Tag != "v0.31.0-rc.1" || o.Channel != "pre-release" {
+			t.Errorf("recherche : %+v", o)
+		}
+		return check(ctx, o)
+	}
+	installs := 0
+	b.u.dpkgInstall = func(string) error {
+		installs++
+		writeText(t, b.inst.Exe, "kura-agent 0.31.0-rc.1 (installé)\n")
+		return nil
+	}
+	b.finishErr = errors.New("refusée")
+	if code := b.run(updateOptions{rollback: true, channel: "stable"}); code != exitUpdateRefused || installs != 0 {
+		t.Fatalf("configuration refusée : %d, dpkg %d\n%s", code, installs, b.out.String())
+	}
+	b.finishErr = nil
+	if code := b.run(updateOptions{rollback: true, channel: "stable"}); code != exitUpdateOK || installs != 1 || b.installed() != "0.31.0-rc.1" {
+		t.Fatalf("retour : %d, dpkg %d\n%s", code, installs, b.out.String())
+	}
+}
+
 // La nouvelle version refuse la configuration : l'ancienne est remise (code 6).
 func TestSelfUpdateFinishFailureRestores(t *testing.T) {
 	b := newUpdateBench(t, "0.9.0")

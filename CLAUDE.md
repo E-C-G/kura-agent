@@ -121,6 +121,8 @@ le code `*_windows.go` ne se teste pas ici.
   `-rc.N`), couvert par l'attestation ; le drapeau « pre-release » de GitHub, modifiable, doit
   seulement concorder. Aucun canal n'assouplit l'attestation, et un poste sans `update.channel`
   fait les mêmes requêtes qu'avant (`TestReleaseByChannel`, `TestCheckPrereleaseWithoutAttestation`).
+  Revenir à une version plus ancienne (`--to-stable`, `--rollback`) passe d'abord par sa relecture de
+  la configuration (`TestSelfUpdateToStable`, `TestSelfUpdateRollbackChecksConfig`).
 - **Codes de sortie de `run`** (0 OK, 1 avertissement, 2 erreur, 3 configuration, 4 déjà en cours,
   5 garde-fou, 6 annulée) : constantes `internal/runner/runner.go`, table du README. Ne pas les
   renuméroter.

@@ -57,6 +57,7 @@ func runSelfUpdate(args []string, stdout, stderr io.Writer, client *selfupdate.C
 	cfgPath := fs.String("config", paths.ConfigFile(), "fichier de configuration (pour update.proxy et update.channel)")
 	yes := fs.Bool("yes", false, "sans confirmation (obligatoire hors d'un terminal)")
 	rollback := fs.Bool("rollback", false, "remet la version d'avant la dernière mise à jour")
+	toStable := fs.Bool("to-stable", false, "installe la dernière version stable, même plus ancienne que la version en place")
 	finish := fs.Bool("finish", false, "étape interne : lancée par la nouvelle version juste après le remplacement")
 	fromTray := fs.Bool("from-tray", false, "lancée par l'icône (après l'invite UAC)")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
@@ -67,6 +68,10 @@ func runSelfUpdate(args []string, stdout, stderr io.Writer, client *selfupdate.C
 	}
 	if *rollback && (*check || *tag != "" || *channelFlag != "") {
 		fmt.Fprintln(stderr, "--rollback ne se combine ni avec --check, ni avec --version, ni avec --channel")
+		return 2
+	}
+	if *toStable && (*rollback || *check || *tag != "" || *channelFlag != "") {
+		fmt.Fprintln(stderr, "--to-stable ne se combine ni avec --check, ni avec --version, ni avec --channel, ni avec --rollback")
 		return 2
 	}
 	if *channelFlag != "" && !config.ValidChannel(*channelFlag) {
@@ -92,7 +97,7 @@ func runSelfUpdate(args []string, stdout, stderr io.Writer, client *selfupdate.C
 		if *fromTray {
 			fmt.Fprintln(stdout, "Mise à jour lancée depuis l'icône.")
 		}
-		return u.runAndNotify(ctx, updateOptions{tag: *tag, channel: channel, yes: *yes, rollback: *rollback})
+		return u.runAndNotify(ctx, updateOptions{tag: *tag, channel: channel, yes: *yes, rollback: *rollback, toStable: *toStable})
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()

@@ -129,6 +129,16 @@ func CleanBackups(targets []string) {
 	}
 }
 
+// CopyBackup copie la version précédente de target (target.old) en dst, pour l'essayer
+// sous un nom d'exécutable ordinaire avant de la remettre.
+func CopyBackup(target, dst string) error {
+	err := copyFile(target+BackupSuffix, dst)
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%s : version précédente absente", target)
+	}
+	return err
+}
+
 func copyFile(src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {

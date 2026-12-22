@@ -124,7 +124,8 @@ func TestSelfUpdateCheckChannel(t *testing.T) {
 		!strings.Contains(out.String(), `"waiting": true`) || strings.Contains(out.String(), "channel") {
 		t.Fatalf("JSON stable : %d\n%s", code, out.String())
 	}
-	for _, args := range [][]string{{"--check", "--channel", "nightly"}, {"--rollback", "--channel", "beta"}} {
+	for _, args := range [][]string{{"--check", "--channel", "nightly"}, {"--rollback", "--channel", "beta"},
+		{"--to-stable", "--check"}, {"--to-stable", "--channel", "beta"}, {"--to-stable", "--rollback"}, {"--to-stable", "--version", "v0.8.2"}} {
 		if code := runSelfUpdate(args, &out, &errb, c); code != 2 {
 			t.Errorf("%v : code %d", args, code)
 		}
