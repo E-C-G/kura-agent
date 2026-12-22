@@ -117,6 +117,10 @@ le code `*_windows.go` ne se teste pas ici.
   se vérifie avec la racine embarquée `internal/selfupdate/github_trusted_root.json`
   (`TestVerifyReleaseBundle`, `TestTamperedAttestation`, `TestOtherTrustRootRefused`). Cette racine
   est comparée chaque lundi par `.github/workflows/trust-root.yml`.
+- **Canaux de mise à jour** (EVO-42) : le canal vient du suffixe du tag (`-alpha.N`, `-beta.N`,
+  `-rc.N`), couvert par l'attestation ; le drapeau « pre-release » de GitHub, modifiable, doit
+  seulement concorder. Aucun canal n'assouplit l'attestation, et un poste sans `update.channel`
+  fait les mêmes requêtes qu'avant (`TestReleaseByChannel`, `TestCheckPrereleaseWithoutAttestation`).
 - **Codes de sortie de `run`** (0 OK, 1 avertissement, 2 erreur, 3 configuration, 4 déjà en cours,
   5 garde-fou, 6 annulée) : constantes `internal/runner/runner.go`, table du README. Ne pas les
   renuméroter.
@@ -164,9 +168,11 @@ Essais contre de vrais services, sautés sans leurs variables (lancés par la CI
 ## Publication
 
 1. CI verte sur `main`, README à jour.
-2. Étiquette `vMAJEUR.MINEUR.CORRECTIF` (suffixe `-rc1` = pré-version) sur `main`, posée par le
+2. Étiquette `vMAJEUR.MINEUR.CORRECTIF` (préversion : suffixe `-alpha.N`, `-beta.N` ou `-rc.N`, aucun autre) sur `main`, posée par le
    workflow « Nouvelle version » (`.github/workflows/version-tag.yml` : Actions › Run workflow sur
-   `main`, version SemVer supérieure à la dernière ; il attend la CI verte du dernier commit, pose
+   `main`, version supérieure à toutes les étiquettes ; pendant une beta, un correctif stable part
+   d'une branche `release/X.Y` créée sur la dernière stable ; règles dans `scripts/check-version.py`,
+   essais dans `scripts/test-check-version.py` ; il attend la CI verte du dernier commit, pose
    l'étiquette et lance la publication) ou poussée à la main. `.github/workflows/release.yml`
    relance tests et govulncheck, construit Windows (zip + exe, signé
    si `WINDOWS_SIGNING_CERT`), deb amd64/arm64 (installé puis purgé), archives macOS, `SHA256SUMS`,

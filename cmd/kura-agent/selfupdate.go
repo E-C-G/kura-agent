@@ -27,6 +27,8 @@ const (
 
 type selfUpdateOut struct {
 	Current   string    `json:"current"`
+	Channel   string    `json:"channel,omitempty"` // absent : stable
+	Waiting   bool      `json:"waiting,omitempty"` // préversion en place, hors du canal suivi
 	Latest    string    `json:"latest,omitempty"`
 	Newer     bool      `json:"newer"`
 	Verified  bool      `json:"verified"`
@@ -49,9 +51,10 @@ func runSelfUpdate(args []string, stdout, stderr io.Writer, client *selfupdate.C
 	fs := flag.NewFlagSet("self-update", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	check := fs.Bool("check", false, "cherche une version plus récente et vérifie son attestation, sans rien modifier")
-	tag := fs.String("version", "", "version visée (vX.Y.Z) au lieu de la dernière")
+	tag := fs.String("version", "", "version visée (vX.Y.Z, vX.Y.Z-beta.N) au lieu de la dernière")
+	channelFlag := fs.String("channel", "", "canal pour cette commande (stable, beta, pre-release) au lieu de update.channel")
 	asJSON := fs.Bool("json", false, "résultat en JSON")
-	cfgPath := fs.String("config", paths.ConfigFile(), "fichier de configuration (pour update.proxy)")
+	cfgPath := fs.String("config", paths.ConfigFile(), "fichier de configuration (pour update.proxy et update.channel)")
 	yes := fs.Bool("yes", false, "sans confirmation (obligatoire hors d'un terminal)")
 	rollback := fs.Bool("rollback", false, "remet la version d'avant la dernière mise à jour")
 	finish := fs.Bool("finish", false, "étape interne : lancée par la nouvelle version juste après le remplacement")
@@ -62,16 +65,19 @@ func runSelfUpdate(args []string, stdout, stderr io.Writer, client *selfupdate.C
 	if *finish {
 		return finishUpdate(stdout, stderr, *cfgPath)
 	}
-	if *rollback && (*check || *tag != "") {
-		fmt.Fprintln(stderr, "--rollback ne se combine ni avec --check ni avec --version")
+	if *rollback && (*check || *tag != "" || *channelFlag != "") {
+		fmt.Fprintln(stderr, "--rollback ne se combine ni avec --check, ni avec --version, ni avec --channel")
 		return 2
 	}
+	if *channelFlag != "" && !config.ValidChannel(*channelFlag) {
+		fmt.Fprintf(stderr, "--channel : valeur %q inconnue (stable, beta, pre-release)\n", *channelFlag)
+		return 2
+	}
+	proxy, channel := updateSettings(*cfgPath, stderr)
+	if *channelFlag != "" {
+		channel = *channelFlag
+	}
 	if client == nil {
-		proxy, err := updateProxy(*cfgPath, stderr)
-		if err != nil {
-			fmt.Fprintln(stderr, err)
-			return exitUpdateFailed
-		}
 		hc, err := selfupdate.NewHTTPClient(proxy)
 		if err != nil {
 			fmt.Fprintln(stderr, err)
@@ -86,12 +92,16 @@ func runSelfUpdate(args []string, stdout, stderr io.Writer, client *selfupdate.C
 		if *fromTray {
 			fmt.Fprintln(stdout, "Mise à jour lancée depuis l'icône.")
 		}
-		return u.runAndNotify(ctx, updateOptions{tag: *tag, yes: *yes, rollback: *rollback})
+		return u.runAndNotify(ctx, updateOptions{tag: *tag, channel: channel, yes: *yes, rollback: *rollback})
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	res, err := client.Check(ctx, selfupdate.Options{Current: version, Tag: *tag, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH})
+	res, err := client.Check(ctx, selfupdate.Options{Current: version, Tag: *tag, Channel: channel, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH})
 	out := selfUpdateOut{Current: version, Newer: res.Newer, Verified: res.Verified}
+	if channel != config.ChannelStable {
+		out.Channel = channel
+	}
+	out.Waiting = err == nil && !res.Newer && selfupdate.Waiting(version, channel)
 	if res.Latest.Tag != "" {
 		out.Latest, out.Published, out.NotesURL = res.Latest.Version, res.Latest.Published, res.Latest.NotesURL
 	}
@@ -115,6 +125,9 @@ func runSelfUpdate(args []string, stdout, stderr io.Writer, client *selfupdate.C
 		return code
 	}
 	fmt.Fprintf(stdout, "Version en place  : %s\n", out.Current)
+	if out.Channel != "" {
+		fmt.Fprintf(stdout, "Canal             : %s\n", out.Channel)
+	}
 	if out.Latest != "" {
 		fmt.Fprintf(stdout, "Dernière version  : %s (publiée le %s)\n", out.Latest, out.Published.Local().Format("02/01/2006"))
 	}
@@ -131,21 +144,28 @@ func runSelfUpdate(args []string, stdout, stderr io.Writer, client *selfupdate.C
 		fmt.Fprintf(stdout, "%s.\n", out.Error)
 	case out.Newer:
 		fmt.Fprintln(stdout, "Mise à jour disponible.")
+	case out.Waiting:
+		fmt.Fprintf(stdout, "%s.\n", selfupdate.WaitingText(out.Current, channel))
 	default:
 		fmt.Fprintln(stdout, "À jour.")
 	}
 	return code
 }
 
-// updateProxy lit update.proxy ; fichier absent : pas de proxy configuré.
-func updateProxy(path string, stderr io.Writer) (string, error) {
+// updateSettings lit update.proxy et update.channel ; fichier absent : ni proxy, ni
+// autre canal que stable. Un canal inconnu vaut stable, avec un avertissement.
+func updateSettings(path string, stderr io.Writer) (proxy, channel string) {
 	u, err := config.ReadUpdate(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
+		return "", config.ChannelStable
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "Attention : %s illisible (%v) ; update.proxy non appliqué.\n", path, err)
-		return "", nil
+		fmt.Fprintf(stderr, "Attention : %s illisible (%v) ; update.proxy et update.channel non appliqués.\n", path, err)
+		return "", config.ChannelStable
 	}
-	return u.Proxy, nil
+	channel, known := u.ReleaseChannel()
+	if !known {
+		fmt.Fprintf(stderr, "Attention : update.channel %q inconnu (stable, beta, pre-release) ; canal stable suivi.\n", u.Channel)
+	}
+	return u.Proxy, channel
 }

@@ -2,6 +2,7 @@ package selfupdate
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/sigstore/sigstore-go/pkg/root"
 )
@@ -255,6 +257,129 @@ func TestCheckRefusals(t *testing.T) {
 	}
 }
 
+// releaseList sert /releases/latest et la liste des releases données ; paths note les
+// requêtes reçues.
+func releaseList(t *testing.T, latest string, list []apiRelease) (*Client, *[]string) {
+	t.Helper()
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.RequestURI())
+		switch p := strings.TrimPrefix(r.URL.Path, "/repos/E-C-G/kura-agent/releases"); {
+		case p == "":
+			_ = json.NewEncoder(w).Encode(list)
+			return
+		default:
+			for _, rel := range list {
+				if p == "/latest" && rel.TagName == latest || p == "/tags/"+rel.TagName {
+					_ = json.NewEncoder(w).Encode(rel)
+					return
+				}
+			}
+		}
+		http.NotFound(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	return &Client{API: srv.URL, HTTP: srv.Client()}, &paths
+}
+
+func published(tag string) apiRelease {
+	return apiRelease{TagName: tag, Prerelease: strings.Contains(tag, "-"), Immutable: true}
+}
+
+func TestReleaseByChannel(t *testing.T) {
+	ctx := context.Background()
+	mutable, draft, unflagged := published("v0.33.0-beta.1"), published("v0.34.0-beta.1"), published("v0.35.0-beta.1")
+	mutable.Immutable, draft.Draft, unflagged.Prerelease = false, true, false
+	flagged := published("v0.36.0")
+	flagged.Prerelease = true
+	list := []apiRelease{flagged, unflagged, draft, mutable, published("v0.32.0-rc1"), published("v0.31.0-beta.1"), published("v0.31.0-alpha.2"), published("v0.30.0")}
+	want := func(c *Client, channel, tag string) {
+		t.Helper()
+		if rel, err := c.release(ctx, "", channel); err != nil || rel.Tag != tag {
+			t.Errorf("canal %q : %s %v, %s attendu", channel, rel.Tag, err, tag)
+		}
+	}
+	c, paths := releaseList(t, "v0.30.0", list)
+	want(c, "", "v0.30.0")
+	want(c, "stable", "v0.30.0")
+	if got := strings.Join(*paths, " "); got != "/repos/E-C-G/kura-agent/releases/latest /repos/E-C-G/kura-agent/releases/latest" {
+		t.Errorf("requêtes en stable : %s", got)
+	}
+	want(c, "beta", "v0.31.0-beta.1")
+	want(c, "pre-release", "v0.31.0-beta.1")
+
+	c, _ = releaseList(t, "v0.30.0", append(list, published("v0.31.0-alpha.3"), published("v0.32.0-alpha.1")))
+	want(c, "beta", "v0.31.0-beta.1")
+	want(c, "pre-release", "v0.32.0-alpha.1")
+
+	// La stable sortie, les trois canaux la proposent, même hors des 30 dernières.
+	c, _ = releaseList(t, "v0.31.0", append([]apiRelease{published("v0.31.0")}, list...))
+	for _, ch := range []string{"stable", "beta", "pre-release"} {
+		want(c, ch, "v0.31.0")
+	}
+
+	// Version visée : couverte par le canal, et mêmes contrôles.
+	c, _ = releaseList(t, "v0.30.0", list)
+	for _, k := range []struct{ tag, channel, want string }{
+		{"v0.31.0-beta.1", "beta", ""}, {"v0.31.0-alpha.2", "pre-release", ""}, {"v0.30.0", "beta", ""},
+		{"v0.31.0-beta.1", "stable", "hors du canal stable"}, {"v0.31.0-alpha.2", "beta", "hors du canal beta"},
+		{"v0.33.0-beta.1", "pre-release", "non immuable"}, {"v0.34.0-beta.1", "pre-release", "brouillon"},
+		{"v0.35.0-beta.1", "pre-release", "non marquée"}, {"v0.36.0", "pre-release", "sans suffixe"},
+	} {
+		_, err := c.release(ctx, k.tag, k.channel)
+		if (k.want == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), k.want) {
+			t.Errorf("%s en %s : %v", k.tag, k.channel, err)
+		}
+	}
+}
+
+// Une préversion sans attestation est refusée : pas de repli sur la stable.
+func TestCheckPrereleaseWithoutAttestation(t *testing.T) {
+	beta := published("v0.9.0-beta.1")
+	b, _ := json.Marshal(map[string]any{"name": "kura-agent_0.9.0-beta.1_windows_amd64.zip", "digest": "sha256:" + zipSum})
+	if err := json.Unmarshal([]byte(`{"assets":[`+string(b)+`]}`), &beta); err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.Contains(r.URL.Path, "/attestations/"):
+			_, _ = w.Write(readFile(t, "attestations_v0.8.2.json"))
+		case strings.HasSuffix(r.URL.Path, "/latest"):
+			_, _ = w.Write(readFile(t, "release_v0.8.2.json"))
+		default:
+			_ = json.NewEncoder(w).Encode([]apiRelease{beta})
+		}
+	}))
+	defer srv.Close()
+	c := &Client{API: srv.URL, HTTP: srv.Client()}
+	o := Options{Current: "0.8.2", Channel: "beta", GOOS: "windows", GOARCH: "amd64"}
+	if res, err := c.Check(context.Background(), o); err == nil || res.Verified || !strings.Contains(err.Error(), "tag") {
+		t.Fatalf("attestation d'une autre release acceptée : %+v %v", res, err)
+	}
+	o.Channel = "stable"
+	if res, err := c.Check(context.Background(), o); err != nil || !res.Verified || res.Newer {
+		t.Fatalf("stable : %+v %v", res, err)
+	}
+}
+
+func TestStatusForChannel(t *testing.T) {
+	now := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	s := Status{CheckedAt: &now, Channel: "beta", Available: &Available{Version: "0.31.0-beta.1"}, Last: &Record{To: "0.30.0"}}
+	if s.CheckDue(now, "beta") || !s.CheckDue(now, "stable") || !s.CheckDue(now, "pre-release") {
+		t.Error("un changement de canal refait la recherche sans attendre")
+	}
+	if g := s.ForChannel("beta"); g.Available == nil {
+		t.Error("même canal : version gardée")
+	}
+	if g := s.ForChannel("stable"); g.Available != nil || g.CheckedAt != nil || g.Channel != "" || g.Last == nil {
+		t.Errorf("autre canal : %+v", g)
+	}
+	// Fichier d'avant les canaux : stable.
+	if old := (Status{CheckedAt: &now}); old.CheckDue(now, "stable") {
+		t.Error("fichier sans canal : stable")
+	}
+}
+
 func TestVersions(t *testing.T) {
 	for _, c := range []struct {
 		a, b string
@@ -266,7 +391,15 @@ func TestVersions(t *testing.T) {
 			t.Errorf("%s ? %s : %d %v", c.a, c.b, got, err)
 		}
 	}
-	for _, bad := range []string{"", "dev", "0.8", "0.8.2-rc1", "01.2.3", "v0.8.2 "} {
+	order := []string{"0.30.0", "0.31.0-alpha.2", "0.31.0-alpha.10", "0.31.0-beta.1", "0.31.0-rc.1", "0.31.0", "0.31.1-alpha.1"}
+	for i := range order {
+		for j := range order {
+			if got, err := Compare(order[i], order[j]); err != nil || got != cmp.Compare(i, j) {
+				t.Errorf("%s ? %s : %d %v", order[i], order[j], got, err)
+			}
+		}
+	}
+	for _, bad := range []string{"", "dev", "0.8", "0.8.2-rc1", "0.8.2-rc.0", "0.8.2-rc.01", "0.8.2-pre.1", "0.8.2-beta", "0.8.2-beta.1.2", "0.8.2-beta.99999999999999999999", "01.2.3", "v0.8.2 "} {
 		if _, err := ParseVersion(bad); err == nil {
 			t.Errorf("%q accepté", bad)
 		}

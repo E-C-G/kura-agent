@@ -553,7 +553,7 @@ func (a *app) command(cmd int) {
 			text += fmt.Sprintf("\nProfil : %s\nBucket : %s", a.cfg.Profile.Name, a.cfg.Profile.Bucket)
 		}
 		if a.view.UpdateTo != "" {
-			text += fmt.Sprintf("\n\nVersion %s disponible (attestation GitHub vérifiée).", a.view.UpdateTo)
+			text += fmt.Sprintf("\n\nVersion %s disponible%s (attestation GitHub vérifiée).", a.view.UpdateTo, a.view.UpdateChannel)
 		}
 		messageBox(a.hwnd, "À propos de Kura", text, mbOK|mbIconInfo)
 	case cmdUpdate:
@@ -896,6 +896,8 @@ func (a *app) checkUpdate() {
 	out, _ := cmd.Output() // code 3 : version disponible ; la réponse JSON fait foi
 	var r struct {
 		Current  string `json:"current"`
+		Channel  string `json:"channel"`
+		Waiting  bool   `json:"waiting"`
 		Latest   string `json:"latest"`
 		Newer    bool   `json:"newer"`
 		Verified bool   `json:"verified"`
@@ -910,16 +912,18 @@ func (a *app) checkUpdate() {
 		case r.Error != "" && !r.Verified:
 			messageBox(a.hwnd, "Kura – mise à jour", "Recherche impossible :\n"+r.Error, mbOK|mbIconWarning)
 		case r.Newer && r.Verified:
-			text := fmt.Sprintf("Version %s disponible (attestation GitHub vérifiée), version en place %s.\n\nMettre à jour maintenant ? "+
-				"Windows demandera les droits d'administrateur.", r.Latest, r.Current)
+			text := fmt.Sprintf("Version %s disponible%s (attestation GitHub vérifiée), version en place %s.\n\nMettre à jour maintenant ? "+
+				"Windows demandera les droits d'administrateur.", r.Latest, selfupdate.ChannelSuffix(r.Channel), r.Current)
 			if r.NotesURL != "" {
 				text += "\n\nNotes de version : " + r.NotesURL
 			}
 			if messageBox(a.hwnd, "Kura – mise à jour", text, mbYesNo|mbIconInfo) == idYes {
 				a.launchUpdate()
 			}
+		case r.Waiting:
+			messageBox(a.hwnd, "Kura – mise à jour", "Version "+selfupdate.WaitingText(r.Current, r.Channel)+".", mbOK|mbIconInfo)
 		default:
-			messageBox(a.hwnd, "Kura – mise à jour", fmt.Sprintf("Kura est à jour (version %s).", r.Current), mbOK|mbIconInfo)
+			messageBox(a.hwnd, "Kura – mise à jour", fmt.Sprintf("Kura est à jour (version %s)%s.", r.Current, selfupdate.ChannelSuffix(r.Channel)), mbOK|mbIconInfo)
 		}
 	})
 }

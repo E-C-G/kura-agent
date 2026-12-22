@@ -166,6 +166,35 @@ func TestSelfUpdateInstallsAndRollsBack(t *testing.T) {
 	}
 }
 
+// Préversions : montée alpha → beta → finale, attente après un retour au canal stable,
+// canal transmis à la recherche.
+func TestSelfUpdatePrereleases(t *testing.T) {
+	b := newUpdateBench(t, "0.31.0-alpha.2")
+	var channel string
+	check := b.u.check
+	b.u.check = func(ctx context.Context, o selfupdate.Options) (selfupdate.Result, error) {
+		channel = o.Channel
+		return check(ctx, o)
+	}
+	for _, v := range []string{"0.31.0-beta.1", "0.31.0"} {
+		b.latest, b.newVersion = v, v
+		if code := b.run(updateOptions{yes: true, channel: "beta"}); code != exitUpdateOK || b.installed() != v || channel != "beta" {
+			t.Fatalf("vers %s : %d, %s, canal %q\n%s", v, code, b.installed(), channel, b.out.String())
+		}
+	}
+
+	w := newUpdateBench(t, "0.31.0-beta.2")
+	w.latest = "0.30.0"
+	if code := w.run(updateOptions{yes: true, channel: "stable"}); code != exitUpdateOK || w.downloads != 0 ||
+		!strings.Contains(w.out.String(), "en attente de la prochaine stable") {
+		t.Fatalf("attente : %d\n%s", code, w.out.String())
+	}
+	// Une version plus ancienne demandée par son numéro reste refusée.
+	if code := w.run(updateOptions{yes: true, tag: "v0.30.0"}); code != exitUpdateRefused {
+		t.Fatalf("descente par --version : %d\n%s", code, w.out.String())
+	}
+}
+
 // La nouvelle version refuse la configuration : l'ancienne est remise (code 6).
 func TestSelfUpdateFinishFailureRestores(t *testing.T) {
 	b := newUpdateBench(t, "0.9.0")

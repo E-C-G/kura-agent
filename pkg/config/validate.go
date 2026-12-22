@@ -389,6 +389,9 @@ func (c *Config) Validate(opt ValidateOptions) error {
 			add("update.proxy", "identifiants interdits dans l'URL du proxy (fichier lisible) : proxy sans authentification ou filtré par adresse")
 		}
 	}
+	if _, known := c.Update.ReleaseChannel(); !known {
+		add("update.channel", "valeur %q inconnue (stable, beta, pre-release)", c.Update.Channel)
+	}
 
 	// notify
 	for i, t := range c.Notify.ToastOn {

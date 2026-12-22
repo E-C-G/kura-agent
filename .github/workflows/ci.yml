@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/*'] # release/X.Y : correctif stable pendant une beta
   pull_request:
   workflow_dispatch:
 
@@ -54,6 +54,9 @@ jobs:
             echo "$unformatted"
             exit 1
           fi
+
+      - name: Contrôle des versions à publier
+        run: python3 scripts/test-check-version.py
 
       - name: Vet (Linux)
         run: go vet ./...

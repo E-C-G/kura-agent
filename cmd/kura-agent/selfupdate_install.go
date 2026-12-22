@@ -237,6 +237,7 @@ func debExtract(deb, dir string) (string, error) {
 // updateOptions : options de self-update (installation).
 type updateOptions struct {
 	tag      string
+	channel  string // canal suivi ; vide : stable
 	yes      bool
 	rollback bool
 }
@@ -313,7 +314,7 @@ func (u *updater) run(ctx context.Context, o updateOptions) int {
 	}
 
 	u.progress("recherche et vérification de la release")
-	res, err := u.check(ctx, selfupdate.Options{Current: from, Tag: o.tag, GOOS: u.goos, GOARCH: u.goarch})
+	res, err := u.check(ctx, selfupdate.Options{Current: from, Tag: o.tag, Channel: o.channel, GOOS: u.goos, GOARCH: u.goarch})
 	if err != nil {
 		say("Échec : %v", err)
 		return exitUpdateFailed
@@ -326,10 +327,13 @@ func (u *updater) run(ctx context.Context, o updateOptions) int {
 	case cmp == 0:
 		say("kura-agent %s : déjà à jour.", from)
 		return exitUpdateOK
+	case cmp < 0 && o.tag == "" && selfupdate.Waiting(from, o.channel):
+		say("kura-agent %s.", selfupdate.WaitingText(from, o.channel))
+		return exitUpdateOK
 	case cmp < 0:
 		return refuse("%s est plus ancienne que la version installée %s (retour à la version précédente : --rollback)", to, from)
 	}
-	say("Mise à jour de kura-agent %s vers %s (%s)", from, to, inst.Exe)
+	say("Mise à jour de kura-agent %s vers %s%s (%s)", from, to, selfupdate.ChannelSuffix(o.channel), inst.Exe)
 	say("Archive : %s, attestation de release GitHub vérifiée", res.Asset.Name)
 	say("Notes de version : %s", res.Latest.NotesURL)
 
@@ -506,7 +510,9 @@ func (u *updater) restore(ctx context.Context, inst installation, from string) e
 			return err
 		}
 	} else {
-		res, err := u.check(ctx, selfupdate.Options{Current: from, Tag: "v" + from, GOOS: u.goos, GOARCH: u.goarch})
+		// Version déjà installée sur ce poste : une préversion est reprise quel que soit le
+		// canal suivi depuis, avec les mêmes contrôles d'attestation.
+		res, err := u.check(ctx, selfupdate.Options{Current: from, Tag: "v" + from, Channel: config.ChannelPreRelease, GOOS: u.goos, GOARCH: u.goarch})
 		if err != nil {
 			return fmt.Errorf("paquet %s : %w", from, err)
 		}
@@ -620,9 +626,11 @@ func recoverInterruptedUpdate() {
 func scheduledUpdateCheck(cfg *config.Config) {
 	path := updateStatusFile()
 	st, err := selfupdate.ReadStatus(path)
-	if err != nil || !st.CheckDue(time.Now()) || st.Journal != nil {
+	channel, _ := cfg.Update.ReleaseChannel()
+	if err != nil || !st.CheckDue(time.Now(), channel) || st.Journal != nil {
 		return
 	}
+	st = st.ForChannel(channel)
 	hc, err := selfupdate.NewHTTPClient(cfg.Update.Proxy)
 	if err != nil {
 		return
@@ -630,7 +638,7 @@ func scheduledUpdateCheck(cfg *config.Config) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	c := &selfupdate.Client{HTTP: hc, UserAgent: "kura-agent/" + version}
-	res, err := c.Check(ctx, selfupdate.Options{Current: version, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH})
+	res, err := c.Check(ctx, selfupdate.Options{Current: version, Channel: channel, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH})
 	now := time.Now()
 	st.CheckedAt, st.CheckErr = &now, ""
 	switch {
@@ -647,16 +655,32 @@ func scheduledUpdateCheck(cfg *config.Config) {
 }
 
 // printUpdateStatus : version en place, version disponible, dernière mise à jour.
-func printUpdateStatus(w io.Writer) {
+// cfgPath : configuration installée, pour le canal ; illisible (droits), celui de la
+// dernière recherche fait foi.
+func printUpdateStatus(w io.Writer, cfgPath string) {
 	st, err := selfupdate.ReadStatus(updateStatusFile())
 	if err != nil {
 		return
 	}
+	channel := st.Channel
+	if u, err := config.ReadUpdate(cfgPath); err == nil {
+		channel, _ = u.ReleaseChannel()
+	}
+	st = st.ForChannel(channel)
 	line := "Agent             : " + version
+	newer := false
 	if a := st.Available; a != nil {
 		if cmp, err := selfupdate.Compare(a.Version, version); err == nil && cmp > 0 {
-			line += fmt.Sprintf(" ; version %s disponible (kura-agent self-update)", a.Version)
+			newer = true
+			line += fmt.Sprintf(" ; version %s disponible%s (kura-agent self-update)", a.Version, selfupdate.ChannelSuffix(channel))
 		}
+	}
+	switch {
+	case newer:
+	case selfupdate.Waiting(version, channel):
+		line = "Agent             : " + selfupdate.WaitingText(version, channel)
+	default:
+		line += selfupdate.ChannelSuffix(channel)
 	}
 	fmt.Fprintln(w, line)
 	if st.Journal != nil {

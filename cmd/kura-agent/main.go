@@ -66,7 +66,8 @@ Usage :
   kura-agent uninstall [--purge]
   kura-agent suspend  DURÉE | tomorrow | off
   kura-agent tray     [--config FICHIER]
-  kura-agent self-update [--check] [--version vX.Y.Z] [--yes] [--json] [--config FICHIER]
+  kura-agent self-update [--check] [--version vX.Y.Z] [--channel stable|beta|pre-release]
+                      [--yes] [--json] [--config FICHIER]
   kura-agent self-update --rollback
   kura-agent restore  CHEMIN --versions [--json] [--config FICHIER]
   kura-agent restore  CHEMIN | --all  --list [--at DATE] [--json] [--config FICHIER]
@@ -105,7 +106,8 @@ Commandes :
                signalé à la destination du bilan (alerte si une exécution planifiée est sautée,
                puis à chaque passage sauté) ; refusée sans destination connue, sauf --force
   tray         icône de la barre de notification (kura-agentw.exe, lancée à l'ouverture de session)
-  self-update  installe la dernière version publiée sur GitHub, attestation de release
+  self-update  installe la dernière version publiée sur GitHub dans le canal du poste
+               (update.channel, ou --channel pour cette fois), attestation de release
                vérifiée, en gardant la précédente (--rollback la remet) ; console
                d'administration. --check : recherche seule, sans droits (code 3 : disponible)
   restore      restaure des fichiers depuis le bucket, tels qu'à la dernière sauvegarde
@@ -727,7 +729,7 @@ func cmdStatus(args []string) int {
 			printRestoreStatus(os.Stdout, paths.RestoreFile())
 			printVerifyStatus(os.Stdout, paths.VerifyFile(), installedConfig())
 			printQuarantine(os.Stdout, paths.QuarantineFile())
-			printUpdateStatus(os.Stdout)
+			printUpdateStatus(os.Stdout, paths.ConfigFile())
 		}
 		return 0
 	}
@@ -741,7 +743,7 @@ func cmdStatus(args []string) int {
 	printRestoreStatus(os.Stdout, paths.RestoreFile())
 	printVerifyStatus(os.Stdout, paths.VerifyFile(), installedConfig())
 	printQuarantine(os.Stdout, paths.QuarantineFile())
-	printUpdateStatus(os.Stdout)
+	printUpdateStatus(os.Stdout, paths.ConfigFile())
 	printDockerPaused(os.Stdout, paths.DockerPausedFile())
 	return 0
 }

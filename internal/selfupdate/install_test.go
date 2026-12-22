@@ -215,7 +215,7 @@ func TestStatusCheckDue(t *testing.T) {
 		at   *time.Time
 		want bool
 	}{{nil, true}, {&recent, false}, {&old, true}, {&future, true}} {
-		if got := (Status{CheckedAt: c.at}).CheckDue(now); got != c.want {
+		if got := (Status{CheckedAt: c.at}).CheckDue(now, "stable"); got != c.want {
 			t.Errorf("%v : %v", c.at, got)
 		}
 	}

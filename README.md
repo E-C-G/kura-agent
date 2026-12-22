@@ -32,6 +32,7 @@ Console d'administration associée : [E-C-G/kura-ctl](https://github.com/E-C-G/k
 | 16 | Certificat de PRA (EVO-22) : clé de signature Ed25519 du poste remise par le paquet `.kura` (secret `ed25519`, paquet « clé de signature seule »), format `kura-pra` v1 (`pkg/pra`), `verify --certificate` et `verify.certificate`, `kura-agent certificate`, RPO et RTO, bilan (lot 1) ; import, PDF et alertes dans la console kura-ctl (lots 2 à 4) | lot 1 **fait** |
 | 17 | Durcissements (EVO-37 à 41) : test de restauration sans « ok » sans fichier relu ni quarantaine lue, certificat signé à la fin du test seulement, contenu non relu signalé ; écritures qui ne suivent jamais un lien dans les dossiers de l'agent ; suspension toujours signalée, affaiblissements complétés, canal de l'icône réservé à l'agent ; noms de bases, adresses internes du bilan, CLI AWS hors PATH, recompte du garde-fou, numéro du certificat, `KURA_DEV` sous root, simulation de l'éditeur, actions épinglées | **fait** |
 | 18 | Clichés VSS sous Windows (EVO-06) : section `vss`, sources des jobs lues dans un cliché sans writers pris juste avant la synchronisation (second jeu après la pré-tâche), chemins d'origine dans tout ce qui s'affiche, lecture directe et avertissement si le cliché est impossible, `snapshot` au bilan et schéma 4 du webhook, `kura-agent vss test`, contrôles de `validate` (lot 1) ; préparations `zip`, `gpg` et `age` lues dans le même jeu que les jobs (lot 2) ; modèle Windows et page du poste dans la console kura-ctl (lot 3) | lots 1 et 2 **faits** |
+| 19 | Canal de mise à jour (EVO-42) : `update.channel` (`stable`, `beta`, `pre-release`), versions `-alpha.N`, `-beta.N`, `-rc.N`, `self-update --channel`, canal affiché par `status` et l'icône, publication des préversions et correctif stable depuis `release/X.Y` (lot 1) ; choix du canal dans la console kura-ctl (lot 3) | lot 1 **fait** |
 
 Commandes disponibles : `run`, `validate`, `status`, `history`, `credentials`, `import`, `install`, `config`,
 `uninstall`, `suspend`, `tray`, `self-update`, `restore`, `verify`, `certificate`, `vss`, `version`.
@@ -209,8 +210,9 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
 
 **Publication** (`.github/workflows/release.yml`), déclenchée par un tag. Le plus simple :
 Actions › *Nouvelle version* › *Run workflow* sur `main`, avec la version (ex. `0.21.0`). Ce
-workflow refuse une version vide, hors format SemVer ou pas plus grande que la dernière étiquette,
-attend la CI verte du dernier commit de `main`, pose l'étiquette `v0.21.0` et lance la publication.
+workflow refuse une version vide, d'une autre forme que `X.Y.Z`, `X.Y.Z-alpha.N`, `X.Y.Z-beta.N` ou
+`X.Y.Z-rc.N`, ou pas plus grande que la dernière étiquette, attend la CI verte du dernier commit de
+`main`, pose l'étiquette `v0.21.0` et lance la publication (contrôles : `scripts/check-version.py`).
 À la main, c'est :
 
 ```sh
@@ -225,7 +227,25 @@ certificat est configuré, puis publie une release GitHub avec :
 - `kura-agent_0.2.0_windows_amd64.exe` : l'exécutable seul ;
 - `SHA256SUMS` : les sommes de contrôle.
 
-Un tag avec suffixe (`v0.3.0-rc1`) publie une pré-version.
+Un tag avec suffixe publie une **préversion** : `-alpha.N` pour le canal pre-release, `-beta.N` ou
+`-rc.N` pour le canal beta (voir « Canal de mise à jour »). Elle porte le drapeau « pre-release » de
+GitHub, n'est jamais « Latest » et ses notes disent en tête quel canal la reçoit. Une beta ne devient
+pas stable en retirant ce drapeau : la stable est une nouvelle étiquette, donc un nouveau binaire.
+
+**Correctif stable pendant une beta.** Publié depuis `main`, `0.30.1` embarquerait le code de la beta
+`0.31.0-beta.1` : le workflow le refuse. Créer la branche `release/0.30` sur l'étiquette de la dernière
+stable, y porter le correctif, attendre sa CI, puis lancer *Nouvelle version* sur cette branche :
+
+```sh
+git switch -c release/0.30 v0.30.0
+git cherry-pick <correctif>
+git push -u origin release/0.30
+```
+
+Sur `release/X.Y`, le workflow n'accepte qu'une stable de cette série, plus grande que la dernière
+stable, et refuse une branche qui contient une étiquette plus élevée. Il s'exécute avec les fichiers de
+la branche : la série doit partir d'une version qui connaît déjà ces branches. Reporter ensuite le
+correctif sur `main`.
 
 **Signature Authenticode** : pas de certificat pour l'instant, l'exécutable est publié non signé.
 Chaque release l'indique alors en tête de ses notes, avec la marche à suivre face à SmartScreen
@@ -533,7 +553,8 @@ sans demande.
 
 Mise à jour, pour les seuls membres du groupe Administrateurs du poste (groupes imbriqués
 compris ; sous UAC, le compte compte même si ses droits ne sont pas encore élevés) : **Mettre à
-jour vers X…** quand la recherche planifiée a noté une version plus récente (grisé pendant une
+jour vers X…** (suivi de « (canal beta) » hors du canal stable) quand la recherche planifiée a noté
+une version plus récente (grisé pendant une
 sauvegarde), sinon **Rechercher une mise à jour** (`self-update --check`, sans élévation). Après
 confirmation, l'icône lance `kura-agentw.exe self-update --yes --from-tray` avec élévation
 (invite UAC) ; ce processus annonce l'avancement à toutes les icônes ouvertes (infobulle), la fin
@@ -1659,9 +1680,9 @@ jobs:
 ## Nouvelles versions : `kura-agent self-update`
 
 ```text
-kura-agent self-update [--version vX.Y.Z] [--yes] [--config FICHIER]   installe (administrateur)
+kura-agent self-update [--version vX.Y.Z] [--channel CANAL] [--yes] [--config FICHIER]   installe (administrateur)
 kura-agent self-update --rollback                                      remet la version précédente
-kura-agent self-update --check [--version vX.Y.Z] [--json]             recherche seule, sans droits
+kura-agent self-update --check [--version vX.Y.Z] [--channel CANAL] [--json]   recherche seule, sans droits
 ```
 
 `self-update` met à jour l'agent **installé** (`C:\Program Files\Kura`, `/usr/bin` pour le paquet
@@ -1693,8 +1714,50 @@ dossier des journaux. Une coupure pendant le remplacement est reprise par la com
 Après chaque sauvegarde réelle, au plus une fois par 24 h, `run` cherche une version plus récente
 (sans rien télécharger) et la note dans `update.json` ; `kura-agent status` l'annonce.
 
-Une release n'est acceptée que si elle est publiée, ni brouillon ni préversion, **immuable**
-(réglage « releases immuables » du dépôt), et si son **attestation de release** couvre
+### Canal de mise à jour
+
+Chaque poste suit un canal, réglé dans sa configuration ; absent, c'est `stable` :
+
+```yaml
+update:
+  channel: beta        # stable (défaut), beta ou pre-release
+```
+
+| Canal | Versions reçues | Pour |
+| --- | --- | --- |
+| `stable` | `0.31.0` | tous les postes |
+| `beta` | les mêmes, plus `0.31.0-beta.1` et `0.31.0-rc.1` : fonctions terminées, à éprouver | quelques postes volontaires |
+| `pre-release` | les mêmes, plus `0.31.0-alpha.1` : développement en cours | machines d'essai |
+
+L'agent propose la version la plus élevée de son canal, dans l'ordre `alpha.2` < `alpha.10` <
+`beta.1` < `rc.1` < version finale : un poste en beta passe donc à la stable dès qu'elle sort. En
+`stable`, il lit seulement `/releases/latest` ; dans les deux autres canaux, il lit aussi les 30
+dernières releases. Le canal décide de ce qui est proposé, jamais du moment de l'installation, et les
+contrôles d'attestation sont les mêmes partout. Changer de canal ne compte pas comme un
+affaiblissement de la protection (EVO-31).
+
+- `--channel beta` : canal pour cette seule commande, sans toucher à la configuration ;
+- `--version v0.31.0-beta.1` : accepté si le canal du poste, ou `--channel`, couvre cette version ;
+- une autre valeur est refusée par `validate` (code 3) ; `self-update`, qui lit cette section même
+  quand le reste du fichier est invalide, suit alors `stable` avec un avertissement ;
+- `update.json` garde le canal de la dernière recherche : après un changement de canal, la version
+  notée est oubliée et la recherche refaite à la sauvegarde suivante, sans attendre 24 h ;
+- `status`, `self-update --check` et l'icône affichent le canal quand il n'est pas `stable` :
+  « version 0.31.0-beta.2 disponible (canal beta) ». `--check --json` ajoute `channel` (absent en
+  stable) et `waiting`.
+
+**Retour vers stable.** Le canal remis à `stable`, l'agent garde sa beta, ne reçoit plus de préversion
+et passe à la première stable plus élevée. `status` l'écrit : « 0.31.0-beta.2 installée, en attente de
+la prochaine stable ».
+
+Un agent qui ne connaît pas encore `update.channel` refuse une configuration qui contient ce champ
+(`config apply` ne change alors rien) et n'installe aucune préversion : le mettre d'abord à jour en
+stable.
+
+### Vérification des releases
+
+Une release n'est acceptée que si elle est publiée, pas un brouillon, d'un tag que le canal couvre,
+marquée « pre-release » sur GitHub si et seulement si son tag porte un suffixe, **immuable** (réglage « releases immuables » du dépôt), et si son **attestation de release** couvre
 l'archive : GitHub signe pour chaque release immuable la liste des fichiers avec leur empreinte
 SHA-256, le tag et le commit. L'agent la récupère par l'API des attestations et la vérifie avec
 `sigstore-go`, comme `gh release verify` : certificat jusqu'à la racine de confiance de GitHub
@@ -2097,6 +2160,7 @@ C:\ProgramData\Kura\
 ├── verifications.jsonl      une ligne par test de restauration (200 derniers)
 ├── verify\                  copies d'un test de restauration le temps du test, effacées à la fin (administrateurs)
 ├── certificates\            certificats de PRA signés, pra-<poste>-AAAAMMJJ-HHMM.kura-pra.json (24 derniers, administrateurs)
+├── update.json              version disponible, canal de la recherche, dernière mise à jour (self-update, status, icône)
 ├── locked.json              fichiers verrouillés tolérés (locked_files), suivis jusqu'à leur envoi
 ├── docker-paused.json       conteneurs gelés par la préparation en cours (Linux, docker_volume)
 ├── credentials\             secrets chiffrés (administrateurs seulement)
@@ -2157,7 +2221,7 @@ internal/schedtask/ tâches \Kura\Sync et \Kura\Restore : XML du Planificateur, 
 internal/paths/     emplacements sur disque
 internal/safefile/  écritures dans les dossiers de l'agent sans jamais suivre un lien (temporaire exclusif renommé, ajout refusé sur un lien ou le fichier d'un autre compte)
 internal/secdir/    dossiers réservés : ACL et refus des points de reparse (Windows), refus d'un lien et d'un autre propriétaire (Linux, macOS)
-internal/selfupdate/ nouvelles versions : releases GitHub, attestation de release vérifiée (sigstore-go)
+internal/selfupdate/ nouvelles versions : releases GitHub, canal du poste, attestation de release vérifiée (sigstore-go)
 internal/prepare/   préparations : outils vérifiés (droits, version), zone de préparation, archive zip
 internal/restore/   restauration : chemin → clé, versions du bucket (SDK AWS), état à une date, écriture confinée
 internal/verify/    test de restauration : inventaire, échantillon, téléchargement, ETag, source, contrôles des préparations, verify.json
