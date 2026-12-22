@@ -106,6 +106,33 @@ type Update struct {
 	// planifiée tourne sous SYSTEM, sans le proxy de l'utilisateur. Vide : variables
 	// HTTPS_PROXY / NO_PROXY de l'environnement, sinon connexion directe.
 	Proxy string `yaml:"proxy"`
+	// Channel : canal de mise à jour, ChannelStable (vide : idem), ChannelBeta ou
+	// ChannelPreRelease. À lire par ReleaseChannel.
+	Channel string `yaml:"channel"`
+}
+
+// Canaux de mise à jour, emboîtés : beta reçoit aussi les stables, pre-release reçoit tout.
+const (
+	ChannelStable     = "stable"
+	ChannelBeta       = "beta"
+	ChannelPreRelease = "pre-release"
+)
+
+// ValidChannel : nom de canal connu (vide non compris).
+func ValidChannel(s string) bool {
+	return s == ChannelStable || s == ChannelBeta || s == ChannelPreRelease
+}
+
+// ReleaseChannel renvoie le canal à suivre : ChannelStable par défaut. known vaut faux
+// quand la valeur écrite n'est pas un canal connu ; ChannelStable est alors renvoyé.
+func (u Update) ReleaseChannel() (channel string, known bool) {
+	switch {
+	case u.Channel == "":
+		return ChannelStable, true
+	case ValidChannel(u.Channel):
+		return u.Channel, true
+	}
+	return ChannelStable, false
 }
 
 // Profile décrit la destination Wasabi et l'outil de copie.
@@ -825,7 +852,8 @@ func ReadTray(path string) (Tray, error) {
 
 // ReadUpdate lit la seule section update, même si le reste du fichier ne passe pas
 // la validation : la recherche d'une nouvelle version (qui peut corriger l'erreur) ne
-// doit pas en dépendre.
+// doit pas en dépendre. Le canal n'est pas contrôlé ici : ReleaseChannel ramène une
+// valeur inconnue à stable et le dit.
 func ReadUpdate(path string) (Update, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {

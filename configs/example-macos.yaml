@@ -45,8 +45,12 @@ notify:
 # Recherche des nouvelles versions (kura-agent self-update --check) : connexion à
 # api.github.com. La tâche planifiée tourne sous le compte système, sans le proxy de
 # l'utilisateur : indiquer ici le proxy HTTP(S) s'il y en a un (sans identifiants).
+# channel : canal de mise à jour du poste. stable (défaut) : versions validées ; beta : aussi
+# les versions à éprouver (-beta.N, -rc.N) ; pre-release : aussi le développement en cours
+# (-alpha.N), pour une machine d'essai.
 # update:
 #   proxy: http://proxy.example.com:3128
+#   channel: stable
 
 # Test de restauration (kura-agent verify) : après une sauvegarde planifiée réussie,
 # quand le dernier test date de plus de every, un échantillon est relu depuis le bucket

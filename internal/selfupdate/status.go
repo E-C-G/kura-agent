@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"time"
+
+	"github.com/E-C-G/kura-agent/pkg/config"
 )
 
 // StatusFileName : fichier d'état des mises à jour, dans le dossier de données.
@@ -18,7 +20,10 @@ type Status struct {
 	CheckedAt *time.Time `json:"checked_at,omitempty"`
 	Available *Available `json:"available,omitempty"` // version plus récente vérifiée
 	CheckErr  string     `json:"check_error,omitempty"`
-	Last      *Record    `json:"last_update,omitempty"`
+	// Channel : canal de la dernière recherche ; vide : stable (fichiers d'avant les
+	// canaux compris).
+	Channel string  `json:"channel,omitempty"`
+	Last    *Record `json:"last_update,omitempty"`
 	// Journal : mise à jour en cours ; présent après une coupure (courant, arrêt
 	// forcé), la commande suivante la termine ou la défait.
 	Journal *Journal `json:"in_progress,omitempty"`
@@ -73,7 +78,25 @@ func ReadStatus(path string) (Status, error) {
 	return s, nil
 }
 
-// CheckDue : la dernière vérification date de plus de 24 h (ou n'a jamais eu lieu).
-func (s Status) CheckDue(now time.Time) bool {
-	return s.CheckedAt == nil || now.Sub(*s.CheckedAt) >= 24*time.Hour || now.Before(*s.CheckedAt)
+// normChannel : stable s'écrit vide dans update.json.
+func normChannel(c string) string {
+	if c == config.ChannelStable {
+		return ""
+	}
+	return c
+}
+
+// ForChannel renvoie l'état vu depuis ce canal : une version notée sous un autre canal,
+// ou l'échec de sa recherche, ne compte plus.
+func (s Status) ForChannel(channel string) Status {
+	if c := normChannel(channel); s.Channel != c {
+		s.Channel, s.CheckedAt, s.Available, s.CheckErr = c, nil, nil, ""
+	}
+	return s
+}
+
+// CheckDue : la dernière vérification date de plus de 24 h (ou n'a jamais eu lieu, ou
+// portait sur un autre canal).
+func (s Status) CheckDue(now time.Time, channel string) bool {
+	return s.Channel != normChannel(channel) || s.CheckedAt == nil || now.Sub(*s.CheckedAt) >= 24*time.Hour || now.Before(*s.CheckedAt)
 }

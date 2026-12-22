@@ -7,7 +7,9 @@
 //
 // Contrôles, dans l'ordre :
 //
-//	release      ni brouillon ni préversion, immuable (champ immutable), tag vX.Y.Z
+//	release      pas un brouillon, immuable (champ immutable), tag vX.Y.Z ou préversion
+//	             -alpha.N, -beta.N, -rc.N ; suffixe et drapeau de préversion concordants,
+//	             tag couvert par le canal du poste (stable : vX.Y.Z seul)
 //	archive      celle du système (Windows : zip, Ubuntu : deb, macOS : tar.gz),
 //	             empreinte SHA-256 annoncée par l'API
 //	attestation  récupérée par cette empreinte (prédicat release), vérifiée par
@@ -18,6 +20,7 @@
 package selfupdate
 
 import (
+	"cmp"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -27,11 +30,13 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/E-C-G/kura-agent/internal/diskfree"
+	"github.com/E-C-G/kura-agent/pkg/config"
 )
 
 // FreeSpace : octets disponibles sur le volume de dir.
@@ -47,6 +52,7 @@ const DefaultAPI = "https://api.github.com"
 const (
 	maxReleaseJSON     = 2 << 20
 	maxAttestationJSON = 8 << 20
+	maxReleaseListJSON = 8 << 20
 )
 
 // Asset est un fichier d'une release.
@@ -85,26 +91,97 @@ type Client struct {
 	UserAgent   string
 }
 
-var tagPattern = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
+var tagPattern = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(alpha|beta|rc)\.([1-9][0-9]*))?$`)
 
-// ParseVersion lit « 1.2.3 » ou « v1.2.3 ».
-func ParseVersion(v string) ([3]int, error) {
-	var out [3]int
+// tagForm : forme attendue, pour les messages.
+const tagForm = "vX.Y.Z attendu, avec -alpha.N, -beta.N ou -rc.N pour une préversion"
+
+// Stage : étape d'une version, dans l'ordre SemVer des suffixes.
+type Stage int
+
+// Étapes, de la plus avancée dans le développement à la version finale.
+const (
+	StageAlpha Stage = iota
+	StageBeta
+	StageRC
+	StageFinal
+)
+
+var stages = map[string]Stage{"alpha": StageAlpha, "beta": StageBeta, "rc": StageRC, "": StageFinal}
+
+// Version est une version lue : X.Y.Z, puis l'étape et son numéro (0 si finale).
+type Version struct {
+	Core  [3]int
+	Stage Stage
+	N     int
+}
+
+// Prerelease : version à suffixe.
+func (v Version) Prerelease() bool { return v.Stage != StageFinal }
+
+// Covers : le canal reçoit-il cette version ? Un canal vide ou inconnu vaut stable.
+func Covers(channel string, v Version) bool {
+	switch channel {
+	case config.ChannelPreRelease:
+		return true
+	case config.ChannelBeta:
+		return v.Stage >= StageBeta
+	}
+	return v.Stage == StageFinal
+}
+
+// Waiting : la version en place est une préversion que le canal ne couvre pas (poste
+// repassé sur un canal plus prudent) ; elle reste jusqu'à la prochaine du canal.
+func Waiting(current, channel string) bool {
+	v, err := ParseVersion(current)
+	return err == nil && !Covers(channel, v)
+}
+
+// WaitingText : « 0.31.0-beta.2 installée, en attente de la prochaine stable ».
+func WaitingText(current, channel string) string {
+	next := "prochaine stable"
+	if channel == config.ChannelBeta {
+		next = "prochaine version du canal beta"
+	}
+	return current + " installée, en attente de la " + next
+}
+
+// ChannelSuffix : « (canal beta) » précédé d'une espace, vide pour stable.
+func ChannelSuffix(channel string) string {
+	if channel == "" || channel == config.ChannelStable {
+		return ""
+	}
+	return " (canal " + channel + ")"
+}
+
+// ParseVersion lit « 1.2.3 », « v1.2.3 » ou une préversion « 1.2.3-beta.1 ».
+func ParseVersion(v string) (Version, error) {
+	var out Version
 	if !strings.HasPrefix(v, "v") {
 		v = "v" + v
 	}
 	m := tagPattern.FindStringSubmatch(v)
 	if m == nil {
-		return out, fmt.Errorf("version %q : vX.Y.Z attendu", strings.TrimPrefix(v, "v"))
+		return out, fmt.Errorf("version %q : %s", strings.TrimPrefix(v, "v"), tagForm)
 	}
-	for i := range out {
-		n, err := strconv.Atoi(m[i+1])
-		if err != nil {
-			return out, fmt.Errorf("version %q : %w", v, err)
+	out.Stage = stages[m[4]]
+	for i, dst := range []*int{&out.Core[0], &out.Core[1], &out.Core[2], &out.N} {
+		s := []string{m[1], m[2], m[3], m[5]}[i]
+		if s == "" {
+			continue // version finale : pas de numéro d'étape
 		}
-		out[i] = n
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			return Version{}, fmt.Errorf("version %q : %w", v, err)
+		}
+		*dst = n
 	}
 	return out, nil
+}
+
+// Compare renvoie -1, 0 ou 1 selon que v est plus ancienne, égale ou plus récente que w.
+func (v Version) Compare(w Version) int {
+	return cmp.Or(slices.Compare(v.Core[:], w.Core[:]), cmp.Compare(v.Stage, w.Stage), cmp.Compare(v.N, w.N))
 }
 
 // Compare renvoie -1, 0 ou 1 selon que a est plus ancienne, égale ou plus récente que b.
@@ -117,15 +194,7 @@ func Compare(a, b string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	for i := range va {
-		switch {
-		case va[i] < vb[i]:
-			return -1, nil
-		case va[i] > vb[i]:
-			return 1, nil
-		}
-	}
-	return 0, nil
+	return va.Compare(vb), nil
 }
 
 // AssetName : archive de la release pour ce système (nom exact publié par release.yml).
@@ -144,7 +213,8 @@ func AssetName(version, goos, goarch string) (string, error) {
 // Options de Check.
 type Options struct {
 	Current string // version en place (main.version)
-	Tag     string // vX.Y.Z visé ; vide : dernière release
+	Tag     string // tag visé ; vide : version la plus élevée du canal
+	Channel string // canal (config.Channel*) ; vide : stable
 	GOOS    string
 	GOARCH  string
 }
@@ -157,7 +227,7 @@ var ErrDevVersion = errors.New("version de développement : comparaison impossib
 // récente : la vérification ne dépend pas de la comparaison.
 func (c *Client) Check(ctx context.Context, o Options) (Result, error) {
 	res := Result{Current: o.Current}
-	rel, err := c.release(ctx, o.Tag)
+	rel, err := c.release(ctx, o.Tag, o.Channel)
 	if err != nil {
 		return res, err
 	}
@@ -185,11 +255,11 @@ func (c *Client) Check(ctx context.Context, o Options) (Result, error) {
 	if o.Current == "" || o.Current == "dev" {
 		return res, ErrDevVersion
 	}
-	cmp, err := Compare(rel.Version, o.Current)
+	order, err := Compare(rel.Version, o.Current)
 	if err != nil {
 		return res, fmt.Errorf("version en place : %w", err)
 	}
-	res.Newer = cmp > 0
+	res.Newer = order > 0
 	return res, nil
 }
 
@@ -208,27 +278,81 @@ type apiRelease struct {
 	} `json:"assets"`
 }
 
-func (c *Client) release(ctx context.Context, tag string) (Release, error) {
-	path := "/repos/" + Repo + "/releases/latest"
+// release choisit la release : celle du tag demandé, sinon la plus élevée du canal. En
+// stable, /releases/latest suffit ; les autres canaux lisent aussi les 30 dernières
+// releases, car GitHub n'y désigne jamais une préversion.
+func (c *Client) release(ctx context.Context, tag, channel string) (Release, error) {
+	base := "/repos/" + Repo + "/releases"
+	path := base + "/latest"
 	if tag != "" {
-		if !tagPattern.MatchString(tag) {
-			return Release{}, fmt.Errorf("version %q : vX.Y.Z attendu", tag)
+		v, err := parseTag(tag)
+		if err != nil {
+			return Release{}, err
 		}
-		path = "/repos/" + Repo + "/releases/tags/" + tag
+		if !Covers(channel, v) {
+			return Release{}, notCovered("version", tag, channel)
+		}
+		path = base + "/tags/" + tag
 	}
 	var r apiRelease
 	if err := c.getJSON(ctx, path, maxReleaseJSON, &r); err != nil {
 		return Release{}, fmt.Errorf("release : %w", err)
 	}
-	switch {
-	case !tagPattern.MatchString(r.TagName):
-		return Release{}, fmt.Errorf("release %q : tag vX.Y.Z attendu", r.TagName)
-	case tag != "" && r.TagName != tag:
+	if tag != "" && r.TagName != tag {
 		return Release{}, fmt.Errorf("release %s demandée, %s reçue", tag, r.TagName)
+	}
+	rel, err := r.accept(channel)
+	if err != nil || tag != "" || channel == "" || channel == config.ChannelStable {
+		return rel, err
+	}
+	var list []apiRelease
+	if err := c.getJSON(ctx, base+"?per_page=30", maxReleaseListJSON, &list); err != nil {
+		return Release{}, fmt.Errorf("releases : %w", err)
+	}
+	for _, r := range list {
+		// Brouillon, non immuable, hors canal, drapeau contraire au suffixe : écartée.
+		other, err := r.accept(channel)
+		if err != nil {
+			continue
+		}
+		if n, err := Compare(other.Version, rel.Version); err == nil && n > 0 {
+			rel = other
+		}
+	}
+	return rel, nil
+}
+
+// parseTag lit un tag, « v » compris.
+func parseTag(tag string) (Version, error) {
+	if !strings.HasPrefix(tag, "v") {
+		return Version{}, fmt.Errorf("version %q : %s", tag, tagForm)
+	}
+	return ParseVersion(tag)
+}
+
+func notCovered(what, tag, channel string) error {
+	if channel == "" {
+		channel = config.ChannelStable
+	}
+	return fmt.Errorf("%s %s : préversion hors du canal %s, refusée (update.channel ou --channel)", what, tag, channel)
+}
+
+// accept contrôle la release et la convertit. Le canal vient du suffixe du tag, couvert
+// par l'attestation ; le drapeau de préversion de GitHub reste modifiable après la
+// publication : il doit seulement concorder.
+func (r apiRelease) accept(channel string) (Release, error) {
+	v, err := parseTag(r.TagName)
+	switch {
+	case err != nil:
+		return Release{}, fmt.Errorf("release %q : %s", r.TagName, tagForm)
 	case r.Draft:
 		return Release{}, fmt.Errorf("release %s : brouillon, refusée", r.TagName)
-	case r.Prerelease:
-		return Release{}, fmt.Errorf("release %s : préversion, refusée", r.TagName)
+	case r.Prerelease && !v.Prerelease():
+		return Release{}, fmt.Errorf("release %s : marquée préversion sur GitHub sans suffixe dans son tag, refusée", r.TagName)
+	case !r.Prerelease && v.Prerelease():
+		return Release{}, fmt.Errorf("release %s : préversion non marquée comme telle sur GitHub, refusée", r.TagName)
+	case !Covers(channel, v):
+		return Release{}, notCovered("release", r.TagName, channel)
 	case !r.Immutable:
 		return Release{}, fmt.Errorf("release %s : non immuable, refusée (réglage « releases immuables » du dépôt)", r.TagName)
 	}

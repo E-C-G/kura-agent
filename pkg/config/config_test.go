@@ -269,6 +269,35 @@ func TestUpdateProxy(t *testing.T) {
 	}
 }
 
+func TestUpdateChannel(t *testing.T) {
+	base := strings.Replace(minimal, "%s", "E:/", 1)
+	for in, want := range map[string]string{"": ChannelStable, "update:\n  channel: stable\n": ChannelStable,
+		"update:\n  channel: beta\n": ChannelBeta, "update:\n  channel: pre-release\n": ChannelPreRelease} {
+		c, err := Parse([]byte(base+in), LoadOptions{Env: testEnv()})
+		if err != nil {
+			t.Errorf("%q refusé : %v", in, err)
+			continue
+		}
+		if got, known := c.Update.ReleaseChannel(); got != want || !known {
+			t.Errorf("%q : canal %q %v", in, got, known)
+		}
+	}
+	for _, bad := range []string{"alpha", "Beta", "prerelease", "nightly"} {
+		if err := parseWith(t, base+"update:\n  channel: "+bad+"\n", LoadOptions{}); err == nil || !strings.Contains(err.Error(), "update.channel") {
+			t.Errorf("%s accepté : %v", bad, err)
+		}
+		// Lecture de la seule section : stable, valeur signalée comme inconnue.
+		p := filepath.Join(t.TempDir(), "config.yaml")
+		if err := os.WriteFile(p, []byte("version: 99\nupdate:\n  channel: "+bad+"\n  proxy: http://proxy:3128\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		u, err := ReadUpdate(p)
+		if got, known := u.ReleaseChannel(); err != nil || got != ChannelStable || known || u.Proxy == "" {
+			t.Errorf("ReadUpdate %s : %q %v %+v %v", bad, got, known, u, err)
+		}
+	}
+}
+
 // La clé notify.webhook de la v0.1.0 reste lue : une config existante continue de fonctionner.
 func TestLegacyWebhookKey(t *testing.T) {
 	base := strings.Replace(minimal, "%s", "E:/", 1)

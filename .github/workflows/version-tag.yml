@@ -1,13 +1,16 @@
 name: Nouvelle version
 
-# Pose l'étiquette vX.Y.Z sur le dernier commit de main, puis lance « Release » sur cette
-# étiquette. Lancement : Actions › Nouvelle version › Run workflow (branche main).
+# Pose l'étiquette vX.Y.Z sur le dernier commit de la branche, puis lance « Release » sur cette
+# étiquette. Lancement : Actions › Nouvelle version › Run workflow, sur main ; sur release/X.Y
+# pour un correctif stable pendant qu'une beta est en cours (branche créée sur l'étiquette vX.Y.Z
+# de la dernière stable).
 #
-# Contrôles, avant toute étiquette :
-#   - la version est obligatoire et suit SemVer : MAJEUR.MINEUR.CORRECTIF, avec un suffixe de
-#     pré-version facultatif (0.21.0, v0.21.0, 0.21.0-rc1) — le « v » est ajouté s'il manque ;
-#   - elle est strictement plus grande que la dernière étiquette ;
-#   - le lancement est fait sur main, et la CI du commit est verte (le job l'attend).
+# Contrôles, avant toute étiquette (scripts/check-version.py) :
+#   - forme X.Y.Z, X.Y.Z-alpha.N, X.Y.Z-beta.N ou X.Y.Z-rc.N ; le « v » est ajouté s'il manque ;
+#   - sur main : plus grande que toutes les étiquettes ;
+#   - sur release/X.Y : stable de cette série, plus grande que la dernière stable, et aucune
+#     étiquette plus élevée dans la branche ;
+#   - la CI du commit est verte (le job l'attend).
 #
 # Une étiquette poussée avec le jeton du workflow ne déclenche aucun autre workflow : « Release »
 # est donc lancé ici avec workflow_dispatch. Ce workflow ne crée jamais la release lui-même.
@@ -15,7 +18,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version à publier, format SemVer (ex. 0.21.0 ou v0.21.0-rc1)"
+        description: "Version à publier, X.Y.Z, ou -alpha.N, -beta.N, -rc.N (ex. 0.31.0, 0.31.0-beta.1)"
         required: true
         type: string
 
@@ -32,14 +35,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - name: Branche
-        run: |
-          if [ "$GITHUB_REF" != refs/heads/main ]; then
-            echo "::error::à lancer sur main (lancé sur $GITHUB_REF_NAME)"
-            exit 1
-          fi
-
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # étiquettes contenues dans la branche
 
       - id: v
         name: Version
@@ -47,46 +45,18 @@ jobs:
           SAISIE: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          version=$(printf '%s' "$SAISIE" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')
-          if [ -z "$version" ]; then
-            echo "::error::version vide"
+          if [ "$GITHUB_REF_TYPE" != branch ]; then
+            echo "::error::à lancer sur main ou sur release/X.Y, pas sur l'étiquette $GITHUB_REF_NAME"
             exit 1
           fi
-          bare="${version#v}"
-          # SemVer 2.0.0 sans métadonnées de build (« + »), comme le contrôle de release.yml.
-          id='(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
-          if ! [[ "$bare" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-$id(\.$id)*)?$ ]]; then
-            echo "::error::version « $version » invalide : attendu MAJEUR.MINEUR.CORRECTIF, ex. 0.21.0 ou 0.21.0-rc1"
-            exit 1
-          fi
-          tag="v$bare"
-          etiquettes=$(git ls-remote --tags --refs origin 'v*' | sed 's#.*refs/tags/##')
-          if grep -qxF "$tag" <<<"$etiquettes"; then
-            echo "::error::l'étiquette $tag existe déjà"
-            exit 1
-          fi
-          # Dernière étiquette selon l'ordre SemVer (une pré-version passe avant sa version).
-          cat > "$RUNNER_TEMP/semver.py" <<'PY'
-          import re, sys
-          rx = re.compile(r"^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z.-]+))?$")
-          def key(m):
-              core = tuple(int(m.group(i)) for i in (1, 2, 3))
-              pre = m.group(4)
-              if pre is None:
-                  return core + (1, ())
-              ids = tuple((0, int(p), "") if p.isdigit() else (1, 0, p) for p in pre.split("."))
-              return core + (0, ids)
-          tags = [(key(m), t) for t in sys.stdin.read().split() if (m := rx.match(t))]
-          new = key(rx.match("v" + sys.argv[1]))
-          last = max(tags) if tags else None
-          print(last[1] if last else "")
-          sys.exit(0 if last is None or new > last[0] else 3)
-          PY
-          derniere=$(python3 "$RUNNER_TEMP/semver.py" "$bare" <<<"$etiquettes") || {
-            echo "::error::$tag n'est pas plus grande que la dernière étiquette $derniere"
+          git ls-remote --tags --refs origin 'v*' | sed 's#.*refs/tags/##' > "$RUNNER_TEMP/etiquettes"
+          git tag --merged HEAD --list 'v*' > "$RUNNER_TEMP/contenues"
+          tag=$(python3 scripts/check-version.py "$SAISIE" "$GITHUB_REF_NAME" \
+            "$RUNNER_TEMP/etiquettes" "$RUNNER_TEMP/contenues" 2>"$RUNNER_TEMP/refus") || {
+            echo "::error::$(cat "$RUNNER_TEMP/refus")"
             exit 1
           }
-          echo "Version $tag (dernière étiquette : ${derniere:-aucune})" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Version $tag, depuis $GITHUB_REF_NAME" | tee -a "$GITHUB_STEP_SUMMARY"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
       - name: CI du commit
@@ -97,7 +67,7 @@ jobs:
           id=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --event push --limit 1 \
             --json databaseId --jq '.[0].databaseId // empty')
           if [ -z "$id" ]; then
-            echo "::error::aucune CI de push pour $GITHUB_SHA : relancer la CI sur main, puis ce workflow"
+            echo "::error::aucune CI de push pour $GITHUB_SHA : relancer la CI sur la branche, puis ce workflow"
             exit 1
           fi
           gh run watch "$id" --exit-status --interval 30 >/dev/null \

@@ -70,6 +70,7 @@ type View struct {
 
 	// Mise à jour : réservée aux administrateurs du poste.
 	UpdateTo        string // version plus récente disponible, attestée
+	UpdateChannel   string // « (canal beta) » précédé d'une espace ; vide : stable
 	UpdateLabel     string // « Mettre à jour vers 0.11.0… »
 	UpdateEnabled   bool
 	ShowCheckUpdate bool // « Rechercher une mise à jour »
@@ -163,7 +164,8 @@ func Compute(in Input) View {
 	if in.Admin {
 		if to := newerAvailable(in); to != "" {
 			v.UpdateTo = to
-			v.UpdateLabel = "Mettre à jour vers " + to + "…"
+			v.UpdateChannel = selfupdate.ChannelSuffix(updateState(in).Channel)
+			v.UpdateLabel = "Mettre à jour vers " + to + v.UpdateChannel + "…"
 			v.UpdateEnabled = !v.Running && in.Updating == ""
 			if v.Running {
 				v.UpdateLabel += " (après la sauvegarde en cours)"
@@ -175,10 +177,20 @@ func Compute(in Input) View {
 	return v
 }
 
+// updateState : update.json vu depuis le canal de la configuration ; une version notée
+// sous un autre canal est oubliée. Configuration illisible : canal de la recherche.
+func updateState(in Input) selfupdate.Status {
+	if in.Config == nil {
+		return in.Update
+	}
+	channel, _ := in.Config.Update.ReleaseChannel()
+	return in.Update.ForChannel(channel)
+}
+
 // newerAvailable : version notée par la recherche planifiée, plus récente que celle
 // de l'icône (une mise à jour faite entre-temps la rend caduque).
 func newerAvailable(in Input) string {
-	a := in.Update.Available
+	a := updateState(in).Available
 	if a == nil {
 		return ""
 	}

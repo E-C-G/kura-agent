@@ -147,8 +147,8 @@ jobs:
         id: v
         shell: bash
         run: |
-          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::tag « $TAG » invalide : attendu vMAJEUR.MINEUR.CORRECTIF (ex. v0.2.0)"
+          if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\.[1-9][0-9]*)?$ ]]; then
+            echo "::error::tag « $TAG » invalide : attendu vX.Y.Z, vX.Y.Z-alpha.N, -beta.N ou -rc.N"
             exit 1
           fi
           echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
@@ -234,9 +234,18 @@ jobs:
         run: |
           v="${{ steps.v.outputs.version }}"
           flags=(--verify-tag --generate-notes --title "kura-agent $v" --notes-file "$RUNNER_TEMP/notes.md")
-          [[ "${{ steps.v.outputs.prerelease }}" == "true" ]] && flags+=(--prerelease)
           # Mentions placées avant les notes générées automatiquement.
           : > "$RUNNER_TEMP/notes.md"
+          if [[ "${{ steps.v.outputs.prerelease }}" == "true" ]]; then
+            # Jamais « Latest » : /releases/latest sert le canal stable de self-update.
+            flags+=(--prerelease --latest=false)
+            case "$v" in *-alpha.*) canal=pre-release ;; *) canal=beta ;; esac
+            cat >> "$RUNNER_TEMP/notes.md" <<NOTES
+          > **Préversion, canal $canal.** Proposée aux seuls postes dont \`update.channel\` suit ce canal
+          > (ou un canal plus avancé). Déconseillée sur le poste d'un client qui n'est pas volontaire.
+
+          NOTES
+          fi
           if [[ "$HAS_SIGNING_CERT" != "true" ]]; then
             cat >> "$RUNNER_TEMP/notes.md" <<'NOTES'
           > **Exécutable Windows non signé.** Windows SmartScreen peut afficher « Windows a protégé votre ordinateur » :

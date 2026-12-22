@@ -28,6 +28,12 @@ func TestWeakenings(t *testing.T) {
 	if w := Weakenings(nil, weakCfg()); w != nil {
 		t.Fatalf("sans ancienne configuration : %q", w)
 	}
+	// Changer de canal de mise à jour n'affaiblit pas la protection (EVO-42).
+	beta := weakCfg()
+	beta.Update.Channel = config.ChannelPreRelease
+	if w := Weakenings(weakCfg(), beta); len(w) != 0 {
+		t.Fatalf("canal de mise à jour : %q", w)
+	}
 	cur := weakCfg()
 	cur.Jobs = cur.Jobs[:1]
 	cur.Jobs[0].Source = "E:/Data"

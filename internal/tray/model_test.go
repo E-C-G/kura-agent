@@ -156,6 +156,18 @@ func TestUpdateEntries(t *testing.T) {
 	if v.UpdateTo != "0.11.0" || v.UpdateLabel != "Mettre à jour vers 0.11.0…" || !v.UpdateEnabled || v.ShowCheckUpdate {
 		t.Fatalf("disponible : %+v", v)
 	}
+	// Préversion notée en canal beta : canal affiché, oubliée si le poste repasse en stable.
+	in.Update = selfupdate.Status{Channel: "beta", Available: &selfupdate.Available{Version: "0.11.0-beta.2"}}
+	in.Config = cfg()
+	in.Config.Update.Channel = "beta"
+	if v := Compute(in); v.UpdateTo != "0.11.0-beta.2" || v.UpdateLabel != "Mettre à jour vers 0.11.0-beta.2 (canal beta)…" {
+		t.Fatalf("canal beta : %+v", v)
+	}
+	in.Config.Update.Channel = ""
+	if v := Compute(in); v.UpdateTo != "" || !v.ShowCheckUpdate {
+		t.Fatalf("retour en stable : %+v", v)
+	}
+	in.Update, in.Config = avail, cfg()
 	// Pendant une sauvegarde : grisée.
 	running := okStatus(yesterday)
 	running.State = "running"

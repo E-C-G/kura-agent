@@ -237,8 +237,10 @@ func debExtract(deb, dir string) (string, error) {
 // updateOptions : options de self-update (installation).
 type updateOptions struct {
 	tag      string
+	channel  string // canal suivi ; vide : stable
 	yes      bool
 	rollback bool
+	toStable bool // dernière stable, même plus ancienne ; channel reste le canal du poste
 }
 
 // logTo duplique la sortie dans update-<date>.log.
@@ -313,7 +315,11 @@ func (u *updater) run(ctx context.Context, o updateOptions) int {
 	}
 
 	u.progress("recherche et vérification de la release")
-	res, err := u.check(ctx, selfupdate.Options{Current: from, Tag: o.tag, GOOS: u.goos, GOARCH: u.goarch})
+	target := o.channel
+	if o.toStable {
+		target = config.ChannelStable
+	}
+	res, err := u.check(ctx, selfupdate.Options{Current: from, Tag: o.tag, Channel: target, GOOS: u.goos, GOARCH: u.goarch})
 	if err != nil {
 		say("Échec : %v", err)
 		return exitUpdateFailed
@@ -322,14 +328,24 @@ func (u *updater) run(ctx context.Context, o updateOptions) int {
 	if cmp, _ := selfupdate.Compare(to, minSelfUpdateTarget); cmp < 0 {
 		return refuse("%s ne sait pas terminer une mise à jour (self-update --finish) : version %s au moins", to, minSelfUpdateTarget)
 	}
+	down := false
 	switch cmp, _ := selfupdate.Compare(to, from); {
 	case cmp == 0:
 		say("kura-agent %s : déjà à jour.", from)
 		return exitUpdateOK
+	case cmp < 0 && o.toStable:
+		down = true
+	case cmp < 0 && o.tag == "" && selfupdate.Waiting(from, o.channel):
+		say("kura-agent %s.", selfupdate.WaitingText(from, o.channel))
+		return exitUpdateOK
 	case cmp < 0:
 		return refuse("%s est plus ancienne que la version installée %s (retour à la version précédente : --rollback)", to, from)
 	}
-	say("Mise à jour de kura-agent %s vers %s (%s)", from, to, inst.Exe)
+	if down {
+		say("Retour de kura-agent %s à la stable %s, plus ancienne (%s)", from, to, inst.Exe)
+	} else {
+		say("Mise à jour de kura-agent %s vers %s%s (%s)", from, to, selfupdate.ChannelSuffix(target), inst.Exe)
+	}
 	say("Archive : %s, attestation de release GitHub vérifiée", res.Asset.Name)
 	say("Notes de version : %s", res.Latest.NotesURL)
 
@@ -341,7 +357,11 @@ func (u *updater) run(ctx context.Context, o updateOptions) int {
 		if !u.interactive {
 			return refuse("pas de confirmation possible sans terminal : ajouter --yes")
 		}
-		ok, err := u.confirm(fmt.Sprintf("Mettre à jour kura-agent %s → %s ? [o/N] ", from, to))
+		prompt := fmt.Sprintf("Mettre à jour kura-agent %s → %s ? [o/N] ", from, to)
+		if down {
+			prompt = fmt.Sprintf("Descendre kura-agent %s → %s, version plus ancienne ? [o/N] ", from, to)
+		}
+		ok, err := u.confirm(prompt)
 		if err != nil || !ok {
 			return refuse("mise à jour non confirmée")
 		}
@@ -354,12 +374,21 @@ func (u *updater) run(ctx context.Context, o updateOptions) int {
 		return exitUpdateFailed
 	}
 	defer os.RemoveAll(staging)
-	files, archive, err := u.fetch(ctx, inst, res, staging)
+	files, archive, newExe, err := u.fetch(ctx, inst, res, staging)
 	if err != nil {
 		say("Échec : %v ; rien n'a été modifié.", err)
 		return exitUpdateFailed
 	}
 	say("• archive téléchargée, empreinte conforme à l'attestation ; nouvel exécutable : version %s", to)
+
+	// Une version plus ancienne peut refuser un champ apparu depuis : elle relit la
+	// configuration installée avant de remplacer quoi que ce soit.
+	if down {
+		if err := u.finish(newExe); err != nil {
+			return refuse("la version %s n'accepte pas la configuration installée : %v ; rien n'a été modifié", to, err)
+		}
+		say("• configuration installée relue et acceptée par la version %s", to)
+	}
 
 	// Remplacement : le journal est écrit avant, pour qu'une coupure soit reprise.
 	u.progress("remplacement des exécutables")
@@ -414,6 +443,9 @@ func (u *updater) run(ctx context.Context, o updateOptions) int {
 			say("L'icône passera à la nouvelle version à la prochaine ouverture de session.")
 		}
 	}
+	if o.toStable && selfupdate.ChannelSuffix(o.channel) != "" {
+		say("Attention : le poste suit toujours le canal %s, qui reproposera ses préversions ; mettre update.channel à stable pour y rester.", o.channel)
+	}
 	say("kura-agent mis à jour : %s → %s. Configuration, secrets et planification inchangés.", from, to)
 	return exitUpdateOK
 }
@@ -449,24 +481,23 @@ func (u *updater) prepareStaging(inst installation) (string, error) {
 }
 
 // fetch télécharge l'archive vérifiée, en extrait les exécutables et contrôle la
-// version du nouvel exécutable. Renvoie les fichiers à remplacer et l'archive.
-func (u *updater) fetch(ctx context.Context, inst installation, res selfupdate.Result, staging string) ([]selfupdate.File, string, error) {
-	archive := filepath.Join(staging, res.Asset.Name)
+// version du nouvel exécutable. Renvoie les fichiers à remplacer, l'archive et le nouvel
+// exécutable principal.
+func (u *updater) fetch(ctx context.Context, inst installation, res selfupdate.Result, staging string) (files []selfupdate.File, archive, newExe string, err error) {
+	archive = filepath.Join(staging, res.Asset.Name)
 	if err := u.download(ctx, res.Asset, archive); err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	v := res.Latest.Version
 	newDir := filepath.Join(staging, "new")
 	if err := os.Mkdir(newDir, 0o700); err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
-	var files []selfupdate.File
-	var newExe string
 	switch u.goos {
 	case "windows":
 		names := []string{"kura-agent.exe", "kura-agentw.exe"} // archive Windows, quel que soit le système des tests
 		if err := selfupdate.ExtractZip(archive, "kura-agent_"+v+"_windows_amd64", newDir, names...); err != nil {
-			return nil, "", err
+			return nil, "", "", err
 		}
 		for _, t := range inst.Files {
 			files = append(files, selfupdate.File{Target: t, New: filepath.Join(newDir, filepath.Base(t))})
@@ -474,28 +505,28 @@ func (u *updater) fetch(ctx context.Context, inst installation, res selfupdate.R
 		newExe = filepath.Join(newDir, "kura-agent.exe")
 	case "darwin":
 		if err := selfupdate.ExtractTarGz(archive, "kura-agent_"+v+"_darwin_"+u.goarch, newDir, "kura-agent"); err != nil {
-			return nil, "", err
+			return nil, "", "", err
 		}
 		newExe = filepath.Join(newDir, "kura-agent")
 		files = []selfupdate.File{{Target: inst.Exe, New: newExe}}
 	case "linux":
 		exe, err := u.debExtract(archive, newDir)
 		if err != nil {
-			return nil, "", err
+			return nil, "", "", err
 		}
 		newExe = exe
 		files = []selfupdate.File{{Target: inst.Exe, New: newExe}}
 	default:
-		return nil, "", fmt.Errorf("système %s non pris en charge", u.goos)
+		return nil, "", "", fmt.Errorf("système %s non pris en charge", u.goos)
 	}
 	got, err := u.exeVersion(newExe)
 	if err != nil {
-		return nil, "", err
+		return nil, "", "", err
 	}
 	if got != v {
-		return nil, "", fmt.Errorf("le nouvel exécutable annonce la version %s, %s attendue", got, v)
+		return nil, "", "", fmt.Errorf("le nouvel exécutable annonce la version %s, %s attendue", got, v)
 	}
-	return files, archive, nil
+	return files, archive, newExe, nil
 }
 
 // restore remet la version from : renommage inverse, ou paquet de cette version
@@ -506,21 +537,28 @@ func (u *updater) restore(ctx context.Context, inst installation, from string) e
 			return err
 		}
 	} else {
-		res, err := u.check(ctx, selfupdate.Options{Current: from, Tag: "v" + from, GOOS: u.goos, GOARCH: u.goarch})
+		res, err := u.checkInstalled(ctx, from)
 		if err != nil {
-			return fmt.Errorf("paquet %s : %w", from, err)
+			return err
 		}
 		staging, err := u.prepareStaging(inst)
 		if err != nil {
 			return err
 		}
 		defer os.RemoveAll(staging)
-		if _, archive, err := u.fetch(ctx, inst, res, staging); err != nil {
+		_, archive, _, err := u.fetch(ctx, inst, res, staging)
+		if err != nil {
 			return err
-		} else if err := u.dpkgInstall(archive); err != nil {
+		}
+		if err := u.dpkgInstall(archive); err != nil {
 			return err
 		}
 	}
+	return u.checkRestored(inst, from)
+}
+
+// checkRestored : l'exécutable installé annonce bien la version remise.
+func (u *updater) checkRestored(inst installation, from string) error {
 	got, err := u.exeVersion(inst.Exe)
 	if err != nil {
 		return err
@@ -540,15 +578,78 @@ func (u *updater) rollback(ctx context.Context, inst installation, current strin
 		return exitUpdateRefused
 	}
 	fmt.Fprintf(out, "Retour de kura-agent %s à %s…\n", current, last.From)
-	if err := u.restore(ctx, inst, last.From); err != nil {
+	fail := func(err error) int {
 		fmt.Fprintf(out, "Échec du retour arrière : %v\n", err)
 		return exitUpdateFailed
+	}
+	staging, err := u.prepareStaging(inst)
+	if err != nil {
+		return fail(fmt.Errorf("dossier de travail %s : %w", inst.Staging, err))
+	}
+	defer os.RemoveAll(staging)
+	exe, archive, err := u.previous(ctx, inst, last.From, staging)
+	if err != nil {
+		return fail(fmt.Errorf("%w ; rien n'a été modifié", err))
+	}
+	// La version précédente peut ignorer un champ ajouté depuis (update.channel, par
+	// exemple) : remise sans contrôle, elle refuserait sa configuration et les
+	// sauvegardes s'arrêteraient.
+	if err := u.finish(exe); err != nil {
+		fmt.Fprintf(out, "Refusé : la version %s n'accepte pas la configuration installée : %v ; rien n'a été modifié.\n", last.From, err)
+		return exitUpdateRefused
+	}
+	if inst.Mode == selfupdate.ModeDeb {
+		err = u.dpkgInstall(archive)
+	} else {
+		err = selfupdate.Restore(inst.Files)
+	}
+	if err == nil {
+		err = u.checkRestored(inst, last.From)
+	}
+	if err != nil {
+		return fail(err)
 	}
 	st.Last = &selfupdate.Record{From: current, To: last.From, At: u.now(), Mode: inst.Mode, Result: "rollback"}
 	u.writeStatus(st)
 	u.changed = true
 	fmt.Fprintf(out, "kura-agent %s remis. Configuration, secrets et planification inchangés.\n", last.From)
 	return exitUpdateOK
+}
+
+// previous prépare la version from dans staging sans rien remplacer : copie de
+// l'exécutable gardé à côté, ou paquet de cette version (téléchargé et vérifié).
+func (u *updater) previous(ctx context.Context, inst installation, from, staging string) (exe, archive string, err error) {
+	if inst.Mode == selfupdate.ModeDeb {
+		res, err := u.checkInstalled(ctx, from)
+		if err != nil {
+			return "", "", err
+		}
+		_, archive, exe, err = u.fetch(ctx, inst, res, staging)
+		return exe, archive, err
+	}
+	exe = filepath.Join(staging, filepath.Base(inst.Exe))
+	if err := selfupdate.CopyBackup(inst.Exe, exe); err != nil {
+		return "", "", err
+	}
+	got, err := u.exeVersion(exe)
+	if err != nil {
+		return "", "", err
+	}
+	if got != from {
+		return "", "", fmt.Errorf("la version gardée est %s, %s attendue", got, from)
+	}
+	return exe, "", nil
+}
+
+// checkInstalled cherche la release d'une version déjà installée sur ce poste : une
+// préversion est reprise quel que soit le canal suivi depuis, avec les mêmes contrôles
+// d'attestation.
+func (u *updater) checkInstalled(ctx context.Context, v string) (selfupdate.Result, error) {
+	res, err := u.check(ctx, selfupdate.Options{Current: v, Tag: "v" + v, Channel: config.ChannelPreRelease, GOOS: u.goos, GOARCH: u.goarch})
+	if err != nil {
+		return res, fmt.Errorf("paquet %s : %w", v, err)
+	}
+	return res, nil
 }
 
 // recover termine une mise à jour interrompue (coupure de courant, arrêt forcé) :
@@ -620,9 +721,11 @@ func recoverInterruptedUpdate() {
 func scheduledUpdateCheck(cfg *config.Config) {
 	path := updateStatusFile()
 	st, err := selfupdate.ReadStatus(path)
-	if err != nil || !st.CheckDue(time.Now()) || st.Journal != nil {
+	channel, _ := cfg.Update.ReleaseChannel()
+	if err != nil || !st.CheckDue(time.Now(), channel) || st.Journal != nil {
 		return
 	}
+	st = st.ForChannel(channel)
 	hc, err := selfupdate.NewHTTPClient(cfg.Update.Proxy)
 	if err != nil {
 		return
@@ -630,7 +733,7 @@ func scheduledUpdateCheck(cfg *config.Config) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	c := &selfupdate.Client{HTTP: hc, UserAgent: "kura-agent/" + version}
-	res, err := c.Check(ctx, selfupdate.Options{Current: version, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH})
+	res, err := c.Check(ctx, selfupdate.Options{Current: version, Channel: channel, GOOS: runtime.GOOS, GOARCH: runtime.GOARCH})
 	now := time.Now()
 	st.CheckedAt, st.CheckErr = &now, ""
 	switch {
@@ -647,16 +750,32 @@ func scheduledUpdateCheck(cfg *config.Config) {
 }
 
 // printUpdateStatus : version en place, version disponible, dernière mise à jour.
-func printUpdateStatus(w io.Writer) {
+// cfgPath : configuration installée, pour le canal ; illisible (droits), celui de la
+// dernière recherche fait foi.
+func printUpdateStatus(w io.Writer, cfgPath string) {
 	st, err := selfupdate.ReadStatus(updateStatusFile())
 	if err != nil {
 		return
 	}
+	channel := st.Channel
+	if u, err := config.ReadUpdate(cfgPath); err == nil {
+		channel, _ = u.ReleaseChannel()
+	}
+	st = st.ForChannel(channel)
 	line := "Agent             : " + version
+	newer := false
 	if a := st.Available; a != nil {
 		if cmp, err := selfupdate.Compare(a.Version, version); err == nil && cmp > 0 {
-			line += fmt.Sprintf(" ; version %s disponible (kura-agent self-update)", a.Version)
+			newer = true
+			line += fmt.Sprintf(" ; version %s disponible%s (kura-agent self-update)", a.Version, selfupdate.ChannelSuffix(channel))
 		}
+	}
+	switch {
+	case newer:
+	case selfupdate.Waiting(version, channel):
+		line = "Agent             : " + selfupdate.WaitingText(version, channel)
+	default:
+		line += selfupdate.ChannelSuffix(channel)
 	}
 	fmt.Fprintln(w, line)
 	if st.Journal != nil {

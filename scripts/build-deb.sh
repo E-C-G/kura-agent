@@ -1,7 +1,8 @@
 #!/bin/sh
 # Construit le paquet Debian de kura-agent.
 #   scripts/build-deb.sh VERSION ARCH BINAIRE DOSSIER_SORTIE
-# VERSION : 0.7.0 (une préversion 0.7.0-rc1 devient 0.7.0~rc1) ; ARCH : amd64 | arm64.
+# VERSION : 0.7.0 ; une préversion 0.7.0-rc.1 devient 0.7.0~rc.1 dans le paquet (dpkg la classe
+# avant 0.7.0), mais le fichier garde le tiret : c'est le nom que cherche self-update ; ARCH : amd64 | arm64.
 set -eu
 
 version=$1 arch=$2 binary=$3 out=$4
@@ -40,6 +41,6 @@ Description: sauvegarde planifiée vers Wasabi
 CONTROL
 
 mkdir -p "$out"
-deb="$out/kura-agent_${debver}_${arch}.deb"
+deb="$out/kura-agent_${version}_${arch}.deb"
 dpkg-deb --root-owner-group -Zxz --build "$root" "$deb" >/dev/null
 echo "$deb"
