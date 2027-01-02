@@ -422,8 +422,11 @@ func TestSystemRealRestore(t *testing.T) {
 			}
 		}
 		t.Logf("%d entrées comparées", n)
-		if n < 300 {
-			t.Errorf("%d entrées seulement", n)
+		for _, p := range []string{"/etc/ssh/sshd_config", "/etc/sudoers.d/bob", "/usr/local/bin/outil", "/usr/local/bin/ping", "/opt/appli/f",
+			"/var/spool/cron/crontabs/alice", "/home/alice/deux", "/home/alice/vide", "/srv/projet/f"} {
+			if before[p] == "" {
+				t.Errorf("%s absent de l'état de départ", p)
+			}
 		}
 	}
 	identity := map[string]bool{"/etc/fstab": true, "/etc/hostname": true, "/etc/machine-id": true}
