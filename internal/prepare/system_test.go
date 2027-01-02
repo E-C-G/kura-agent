@@ -422,3 +422,90 @@ func describe(t *testing.T, p string) string {
 	b, _ := json.Marshal(m)
 	return string(b)
 }
+
+// rights relit le manifeste des droits, par chemin relatif au dossier de test.
+func (f *systemFixture) rights() map[string]Right {
+	f.t.Helper()
+	gz, err := gzip.NewReader(bytes.NewReader(f.open("rights.jsonl.gz.age")))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	out := map[string]Right{}
+	for dec := json.NewDecoder(gz); dec.More(); {
+		var r Right
+		if err := dec.Decode(&r); err != nil {
+			f.t.Fatal(err)
+		}
+		out[strings.TrimPrefix(r.FullPath(), f.dir+"/")] = r
+	}
+	return out
+}
+
+// Manifeste : droits, ACL, liens et dossiers vides de /home, sans le contenu des fichiers.
+func TestSystemRights(t *testing.T) {
+	f := newSystemFixture(t)
+	f.write("home/alice/note", "contenu-confidentiel", 0o640)
+	f.write("home/alice/.cle", "k", 0o600)
+	os.MkdirAll(f.path("home/alice/vide"), 0o755)
+	os.Chmod(f.path("home/alice/vide"), 0o770|os.ModeSetgid|os.ModeSticky)
+	os.Symlink("../bob\xff", f.path("home/alice/lien"))
+	os.Link(f.path("home/alice/note"), f.path("home/alice/note2"))
+	f.write("home/alice/latin\xe9", "x", 0o644)
+	f.write("home/bob/tmp/x", "x", 0o644)
+	acl := setxattr(t, f.path("home/alice/note"), aclAccess, testACL())
+	f.p.Manifest = []string{f.path("home"), f.path("srv")}
+	f.p.Exclude = []string{f.path("home/*/tmp")}
+
+	ps := f.run()
+	if ps.Result != state.ResultWarning || !strings.Contains(ps.Message, "droits de "+f.path("srv")+" non relevés") || ps.Files != 3 {
+		t.Fatalf("%+v\n%s", ps, f.log.String())
+	}
+	r := f.rights()
+	if len(r) != 9 || ps.System.Manifest != 9 || f.info().ManifestEntries != 9 {
+		t.Fatalf("%d entrées, bilan %+v : %v", len(r), ps.System, r)
+	}
+	if e := r["home/alice/vide"]; e.Type != RightDir || e.Mode != "3770" || e.UID != os.Getuid() {
+		t.Errorf("dossier vide : %+v", e)
+	}
+	if e := r["home/alice/lien"]; e.Type != RightLink || e.LinkTarget() != "../bob\xff" {
+		t.Errorf("lien : %+v", e)
+	}
+	if e := r["home/alice/latin\xe9"]; e.Type != RightFile || e.Mode != "644" {
+		t.Errorf("nom hors UTF-8 : %+v", e)
+	}
+	a, b := r["home/alice/note"], r["home/alice/note2"]
+	if a.HardLink == 0 || a.HardLink != b.HardLink || r["home/alice/.cle"].HardLink != 0 {
+		t.Errorf("liens physiques : %+v %+v", a, b)
+	}
+	if acl && !bytes.Equal(a.Xattrs[aclAccess], testACL()) {
+		t.Errorf("ACL : %+v", a)
+	}
+	if _, ok := r["home/bob/tmp"]; ok {
+		t.Error("dossier exclu relevé")
+	}
+	gz, _ := gzip.NewReader(bytes.NewReader(f.open("rights.jsonl.gz.age")))
+	if raw, _ := io.ReadAll(gz); bytes.Contains(raw, []byte("confidentiel")) {
+		t.Error("contenu d'un fichier dans le manifeste")
+	}
+	if !slices.Equal(f.info().Manifest, f.p.Manifest[:1]) {
+		t.Errorf("system.json : %+v", f.info().Manifest)
+	}
+}
+
+// Une entrée illisible n'empêche ni le manifeste ni l'archive ; le bilan la compte.
+func TestSystemRightsUnreadable(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root lit tout")
+	}
+	f := newSystemFixture(t)
+	f.write("home/alice/prive", "x", 0)
+	f.write("home/alice/z", "x", 0o644)
+	f.p.Manifest = []string{f.path("home")}
+	ps := f.run()
+	if ps.Result != state.ResultWarning || ps.System.Unreadable != 1 || strings.Contains(ps.Message, "alice") {
+		t.Fatalf("%+v %+v", ps, ps.System)
+	}
+	if _, ok := f.rights()["home/alice/z"]; !ok {
+		t.Error("manifeste arrêté à l'entrée illisible")
+	}
+}

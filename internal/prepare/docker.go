@@ -451,6 +451,14 @@ func writeVolume(ctx context.Context, dir string, excluded func(string, bool) bo
 
 // writeTarGz écrit dans path l'archive que fill remplit (gzip rapide, puis seal).
 func writeTarGz(path string, seal func(io.Writer) (io.WriteCloser, error), fill func(*tar.Writer) error) error {
+	return writeGz(path, seal, func(w io.Writer) error {
+		tw := tar.NewWriter(w)
+		return errors.Join(fill(tw), tw.Close())
+	})
+}
+
+// writeGz écrit dans path ce que fill produit (gzip rapide, puis seal).
+func writeGz(path string, seal func(io.Writer) (io.WriteCloser, error), fill func(io.Writer) error) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
@@ -467,8 +475,7 @@ func writeTarGz(path string, seal func(io.Writer) (io.WriteCloser, error), fill 
 		closers = append(closers, w)
 	}
 	gz, _ := gzip.NewWriterLevel(out, gzip.BestSpeed)
-	tw := tar.NewWriter(gz)
-	errs := []error{fill(tw), tw.Close(), gz.Close()}
+	errs := []error{fill(gz), gz.Close()}
 	for _, c := range closers {
 		errs = append(errs, c.Close())
 	}

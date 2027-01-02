@@ -255,7 +255,11 @@ func (t *test) checkPrepares(ctx context.Context) {
 			agg.Result, agg.Message = CheckFailed, "globals.sql absent (rôles et tablespaces)"
 		}
 		if in, ok := t.cfg.PrepareByID(p.Input); ok && in.Type == config.PrepareSystem && jr.TotalFiles > 0 {
-			if gone := missingFiles(t.states[i], prepare.SystemArchive+k.ext, prepare.SystemInfoFile+k.ext); len(gone) > 0 {
+			want := []string{prepare.SystemArchive + k.ext, prepare.SystemInfoFile + k.ext}
+			if len(in.Manifest) > 0 {
+				want = append(want, prepare.SystemRightsFile+k.ext)
+			}
+			if gone := missingFiles(t.states[i], want...); len(gone) > 0 {
 				agg.Result, agg.Message = CheckFailed, strings.Join(gone, ", ")+" absent (archive du système incomplète)"
 			}
 		}

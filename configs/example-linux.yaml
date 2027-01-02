@@ -36,6 +36,7 @@ jobs:
 # prepare:
 #   - id: systeme
 #     type: system
+#     manifest: [/home]          # droits de /home, si un job l'envoie
 #   - id: systeme-chiffre
 #     type: age
 #     input: systeme

@@ -96,7 +96,7 @@ le code `*_windows.go` ne se teste pas ici.
 - **Archive du système jamais en clair** (EVO-24) : une préparation `system` n'existe que chiffrée par
   age, au fil de la lecture (`TestSystemValidation`, `TestSystemArchive`) ; coffre et dossiers de
   l'agent exclus quoi que dise `paths` (`TestSystemExclusions`) ; aucun chemin d'une entrée dans le
-  bilan (`TestSystemUnreadable`).
+  bilan (`TestSystemUnreadable`, `TestSystemRightsUnreadable`).
 - **Garde-fou.** Source absente = erreur, jamais une suppression
   (`TestMissingSourceIsAnErrorNotADeletion`) ; revérifié avant chaque nouvelle tentative ;
   `--force-deletes` ne force jamais une source vide (`internal/runner/runner_test.go`).

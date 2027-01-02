@@ -34,8 +34,8 @@ func fullStatus() state.Status {
 			Databases: []string{"compta"}, Message: "ok"},
 		{ID: "volumes", Type: "docker_volume", Result: state.ResultOK, Files: 2, Size: 7340032, DurationS: 198.6,
 			PauseS: 12.4, Paused: []string{"app-db-1"}, Volumes: []state.VolumeStatus{{Name: "app_pgdata", Size: 7340032, Entries: 1532}}},
-		{ID: "systeme-chiffre", Type: "age", Result: state.ResultOK, Files: 2, Size: 48234496, DurationS: 21.7,
-			System: &state.SystemStatus{Entries: 3412, Size: 157286400, Accounts: 9}},
+		{ID: "systeme-chiffre", Type: "age", Result: state.ResultOK, Files: 3, Size: 48234496, DurationS: 21.7,
+			System: &state.SystemStatus{Entries: 3412, Size: 157286400, Accounts: 9, Manifest: 48210}},
 	}
 	due := time.Date(2027, 1, 16, 0, 0, 0, 0, time.Local)
 	st.Jobs = []state.JobStatus{

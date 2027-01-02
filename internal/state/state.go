@@ -175,6 +175,10 @@ type SystemStatus struct {
 	Changed  int   `json:"changed"`  // fichiers modifiés ou disparus pendant la lecture
 	Accounts int   `json:"accounts"` // comptes propriétaires distincts
 	Mounts   int   `json:"mounts"`   // points de montage non traversés
+	// Manifest : entrées du manifeste des droits (/home, /srv) ; Unreadable : celles dont
+	// les droits n'ont pas pu être lus.
+	Manifest   int `json:"manifest"`
+	Unreadable int `json:"unreadable"`
 }
 
 // JobStatus résume un job.
