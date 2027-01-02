@@ -50,7 +50,7 @@ le code `*_windows.go` ne se teste pas ici.
   installation de la CLI AWS (signature Amazon, PGP, pkg notarisé).
 - `internal/guard/` : comptage des sources, seuils du garde-fou, liens dans les sources.
 - `internal/prepare/` : préparations (outils vérifiés, zone `staging`, zip, `db_export`,
-  `docker_volume`, gpg, age). `internal/docker/` : API Docker Engine par socket Unix.
+  `docker_volume`, `system`, gpg, age). `internal/docker/` : API Docker Engine par socket Unix.
 - `internal/restore/` : versions du bucket (SDK AWS), état à une date, écriture confinée.
 - `internal/verify/` : test de restauration (`kura-agent verify`, EVO-04) : échantillon relu
   depuis le bucket, ETag, source, contrôles des préparations, `verify.json`, `verifications.jsonl`.
@@ -93,6 +93,10 @@ le code `*_windows.go` ne se teste pas ici.
   seulement, une clé privée gpg ou age est refusée (`pkg/config/encryption.go`). Le journal ne contient jamais
   l'environnement AWS (`TestAWSEnvReachesEveryCallButNotTheLogs`) ; la restauration depuis
   l'icône ne sert jamais les secrets de l'agent (`TestServeNeverServesAgentSecrets`).
+- **Archive du système jamais en clair** (EVO-24) : une préparation `system` n'existe que chiffrée par
+  age, au fil de la lecture (`TestSystemValidation`, `TestSystemArchive`) ; coffre et dossiers de
+  l'agent exclus quoi que dise `paths` (`TestSystemExclusions`) ; aucun chemin d'une entrée dans le
+  bilan (`TestSystemUnreadable`).
 - **Garde-fou.** Source absente = erreur, jamais une suppression
   (`TestMissingSourceIsAnErrorNotADeletion`) ; revérifié avant chaque nouvelle tentative ;
   `--force-deletes` ne force jamais une source vide (`internal/runner/runner_test.go`).
@@ -133,7 +137,7 @@ le code `*_windows.go` ne se teste pas ici.
 - **Par système.** Un fichier par système (`*_windows.go`, `*_linux.go`, `*_darwin.go`,
   `*_unix.go`, `*_other.go`). Une fonction ajoutée ou portée se déclare dans `internal/platform`
   (`TestSupportTable`) et dans le tableau du README ; hors prise en charge, la commande s'arrête
-  au départ avec la liste de ce qui manque. `docker_volume` : Linux seul ; `tray`, `pre_tasks`,
+  au départ avec la liste de ce qui manque. `docker_volume`, `system` : Linux seul ; `tray`, `pre_tasks`,
   export SQL Server : Windows seul.
 
 ## Tests
@@ -153,7 +157,7 @@ Essais contre de vrais services, sautés sans leurs variables (lancés par la CI
 `TestMySQLRealExport`), `KURA_TEST_SQLCMD`/`KURA_TEST_SQL_INSTANCE` (Windows,
 `TestSQLServerRealExport`), `KURA_TEST_GPG`, `KURA_TEST_AGE` (`TestGPGRealEncrypt`,
 `TestAgeRealDecrypt`), `KURA_DOCKER_TEST=1` en root avec `KURA_DOCKER_WRITER` et `KURA_DOCKER_PG`
-(`TestDockerReal*`). `realZip` et `needSystemdAnalyze` échouent au lieu de sauter quand `CI` est défini.
+(`TestDockerReal*`), `KURA_TEST_SYSTEM=1` en root (`TestSystemRealTar`). `realZip` et `needSystemdAnalyze` échouent au lieu de sauter quand `CI` est défini.
 
 ## Conventions
 

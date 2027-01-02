@@ -34,8 +34,9 @@ type webhook struct {
 // version 1 (agents jusqu'à 0.23) ; la version 2 ajoute des champs sans rien changer
 // aux précédents ; la version 3 ajoute la valeur not_due de jobs[].result et
 // jobs[].next_due (fréquence par job) ; la version 4 ajoute jobs[].snapshot,
-// jobs[].snapshot_error et phases.snapshot_s (clichés VSS, EVO-06).
-const Schema = 4
+// jobs[].snapshot_error et phases.snapshot_s (clichés VSS, EVO-06) ; la version 5
+// ajoute prepares[].system (mode système Linux, EVO-24).
+const Schema = 5
 
 // Payload est le bilan envoyé au webhook (format documenté dans le README).
 // Les champs existants ne sont jamais renommés ni retirés : on en ajoute.
@@ -101,6 +102,9 @@ type PreparePart struct {
 	// Schéma 4 : zip, gpg et age avec source lus dans un cliché VSS (comme jobs[]).
 	Snapshot      string `json:"snapshot,omitempty"`
 	SnapshotError string `json:"snapshot_error,omitempty"`
+
+	// Schéma 5 : archive du système, des nombres seulement.
+	System *state.SystemStatus `json:"system,omitempty"`
 }
 
 // JobPart résume un job dans le bilan.
@@ -175,7 +179,7 @@ func NewPayload(st state.Status, full bool, o Options) Payload {
 		p.Prepares = append(p.Prepares, PreparePart{ID: pr.ID, Type: pr.Type, Result: pr.Result,
 			Files: pr.Files, Size: pr.Size, Message: pr.Message, DurationS: pr.DurationS,
 			PauseS: pr.PauseS, Paused: pr.Paused, Volumes: pr.Volumes, Databases: pr.Databases,
-			Snapshot: pr.Snapshot, SnapshotError: pr.SnapshotError})
+			Snapshot: pr.Snapshot, SnapshotError: pr.SnapshotError, System: pr.System})
 	}
 	for _, j := range st.Jobs {
 		p.Jobs = append(p.Jobs, JobPart{ID: j.ID, Result: j.Result, Uploaded: j.Uploaded,

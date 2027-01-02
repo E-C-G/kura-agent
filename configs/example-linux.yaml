@@ -30,6 +30,22 @@ jobs:
       - "*/.cache/*"
       - "*/node_modules/*"
 
+# Mode système : /etc, /root, /usr/local, /opt et /var/spool/cron avec leurs propriétaires,
+# droits et ACL, une fois par jour. Chiffrement age obligatoire ; la clé privée se garde hors
+# de la machine. À décommenter, avec le job ci-dessous placé dans jobs.
+# prepare:
+#   - id: systeme
+#     type: system
+#   - id: systeme-chiffre
+#     type: age
+#     input: systeme
+#     recipients: [age1…]
+# jobs:
+#   - id: systeme
+#     source: "${STAGING:systeme-chiffre}"
+#     destination: SYSTEME
+#     every: 24h
+
 notify:
   report:
     type: healthchecks

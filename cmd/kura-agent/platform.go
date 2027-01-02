@@ -94,6 +94,9 @@ func configMissing(cfg *config.Config, supported func(platform.Feature) bool, de
 		if p.Type == config.PrepareDocker && !supported(platform.DockerVolume) {
 			errs = append(errs, fmt.Errorf("prepare[%d] (%s) : %w", i, p.ID, platform.NotImplemented(platform.DockerVolume)))
 		}
+		if p.Type == config.PrepareSystem && !supported(platform.SystemArchive) {
+			errs = append(errs, fmt.Errorf("prepare[%d] (%s) : %w", i, p.ID, platform.NotImplemented(platform.SystemArchive)))
+		}
 	}
 	return errors.Join(errs...)
 }

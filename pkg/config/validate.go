@@ -239,13 +239,23 @@ func (c *Config) Validate(opt ValidateOptions) error {
 			validateEncrypt(c, pr, f, prepares, consumed, opt, add)
 		case PrepareDocker:
 			validateDocker(pr, f, dockerVolumes, add)
+		case PrepareSystem:
+			validateSystem(pr, f, opt, add)
 		case "":
-			add(f+".type", "obligatoire (zip, db_export, gpg, age, docker_volume)")
+			add(f+".type", "obligatoire (zip, db_export, gpg, age, docker_volume, system)")
 		default:
-			add(f+".type", "type %q inconnu (zip, db_export, gpg, age, docker_volume)", pr.Type)
+			add(f+".type", "type %q inconnu (zip, db_export, gpg, age, docker_volume, system)", pr.Type)
 		}
 		if pr.Type != PrepareDocker && (len(pr.Volumes) > 0 || pr.Pause != nil || pr.MaxPause.Duration != 0 || pr.DataRoot != "") {
 			add(f, "volumes, pause, max_pause et data_root sont réservés à docker_volume")
+		}
+		if pr.Type != PrepareSystem && len(pr.Paths) > 0 {
+			add(f+".paths", "réservé à system")
+		}
+	}
+	for i, pr := range c.Prepare {
+		if pr.Type == PrepareSystem && pr.ID != "" && consumed[pr.ID] == "" {
+			add(fmt.Sprintf("prepare[%d]", i), "%s : chiffrement obligatoire (mots de passe et clés de la machine) : ajouter une préparation age avec input: %s, et envoyer son résultat", pr.ID, pr.ID)
 		}
 	}
 	usedPrepares := map[string]bool{}
@@ -558,12 +568,15 @@ func validateEncrypt(c *Config, pr Prepare, f string, prepares map[string]int, c
 		switch {
 		case !ok:
 			add(f+".input", "%q : aucune préparation de ce nom avant celle-ci (l'entrée doit la précéder)", pr.Input)
-		case c.Prepare[i].Type != PrepareZip && c.Prepare[i].Type != PrepareDBExport && c.Prepare[i].Type != PrepareDocker:
-			add(f+".input", "%q : seul le résultat d'un zip, d'un db_export ou d'un docker_volume se chiffre (pas de double chiffrement)", pr.Input)
+		case !encryptable(c.Prepare[i].Type):
+			add(f+".input", "%q : seul le résultat d'un zip, d'un db_export, d'un docker_volume ou d'un system se chiffre (pas de double chiffrement)", pr.Input)
 		case consumed[pr.Input] != "":
 			add(f+".input", "%q est déjà chiffrée par %s", pr.Input, consumed[pr.Input])
 		default:
 			consumed[pr.Input] = pr.ID
+			if c.Prepare[i].Type == PrepareSystem && pr.Type != PrepareAge {
+				add(f+".input", "%q : une préparation system se chiffre avec age seulement", pr.Input)
+			}
 		}
 	case pr.Source == "":
 		add(f, "input (préparation à chiffrer) ou source (fichier ou dossier du poste) obligatoire")
@@ -588,6 +601,15 @@ func validateEncrypt(c *Config, pr Prepare, f string, prepares map[string]int, c
 	if pr.Type == PrepareGPG && c.Tools.GPG == "" {
 		add(f+".type", "gpg demande tools.gpg : chemin absolu de gpg (GnuPG 2.2 ou plus récent), installé sur le poste")
 	}
+}
+
+// encryptable : types de préparation dont le résultat peut être l'input de gpg ou d'age.
+func encryptable(typ string) bool {
+	switch typ {
+	case PrepareZip, PrepareDBExport, PrepareDocker, PrepareSystem:
+		return true
+	}
+	return false
 }
 
 // volumePattern : nom de volume Docker (même règle que Docker).

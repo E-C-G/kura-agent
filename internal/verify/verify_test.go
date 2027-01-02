@@ -554,6 +554,23 @@ func TestPGGlobalsRequired(t *testing.T) {
 	}
 }
 
+// Archive du système : system.json doit accompagner l'archive dans le bucket.
+func TestSystemInfoRequired(t *testing.T) {
+	data, recips := ageOf(t, 1, []byte("secret"))
+	b := newBench(t)
+	b.cfg.Jobs = nil
+	b.cfg.Prepare = []config.Prepare{{ID: "systeme", Type: config.PrepareSystem}}
+	b.prepareJob("systeme", config.Prepare{ID: "systeme-chiffre", Type: config.PrepareAge, Input: "systeme", Recipients: recips})
+	b.b.put("srv01/systeme/system.tar.gz.age", data, t0)
+	if res := b.run(t, Options{}); res.Result != ResultFailed || !strings.Contains(res.Prepares[0].Message, "system.json.age absent") {
+		t.Fatalf("sans system.json : %s %+v", res.Result, res.Prepares)
+	}
+	b.b.put("srv01/systeme/system.json.age", data, t0)
+	if res := b.run(t, Options{}); res.Result != ResultOK || res.Prepares[0].Check != CheckStructureOnly {
+		t.Fatalf("complet : %s %+v", res.Result, res.Prepares)
+	}
+}
+
 // Le bilan et verify_finished ne portent ni chemin, ni nom de fichier, ni secret.
 func TestResultHasNoPathsOrNames(t *testing.T) {
 	b := newBench(t)

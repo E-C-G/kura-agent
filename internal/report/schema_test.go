@@ -34,6 +34,8 @@ func fullStatus() state.Status {
 			Databases: []string{"compta"}, Message: "ok"},
 		{ID: "volumes", Type: "docker_volume", Result: state.ResultOK, Files: 2, Size: 7340032, DurationS: 198.6,
 			PauseS: 12.4, Paused: []string{"app-db-1"}, Volumes: []state.VolumeStatus{{Name: "app_pgdata", Size: 7340032, Entries: 1532}}},
+		{ID: "systeme-chiffre", Type: "age", Result: state.ResultOK, Files: 2, Size: 48234496, DurationS: 21.7,
+			System: &state.SystemStatus{Entries: 3412, Size: 157286400, Accounts: 9}},
 	}
 	due := time.Date(2027, 1, 16, 0, 0, 0, 0, time.Local)
 	st.Jobs = []state.JobStatus{
@@ -225,8 +227,8 @@ func TestPendingVersion1IsResentAsIs(t *testing.T) {
 	if s.hits[0].body != want {
 		t.Errorf("bilan de version 1 modifié :\n%s\nattendu :\n%s", s.hits[0].body, want)
 	}
-	if !strings.Contains(s.hits[1].body, `"schema":4`) {
-		t.Errorf("le nouveau bilan est de version 4 : %s", s.hits[1].body)
+	if !strings.Contains(s.hits[1].body, `"schema":5`) {
+		t.Errorf("le nouveau bilan est de version 5 : %s", s.hits[1].body)
 	}
 }
 
@@ -249,9 +251,9 @@ func TestPendingCurrentVersionKeepsItsFields(t *testing.T) {
 	s.hits = nil
 	r.Finish(context.Background(), fullStatus(), true)
 	if len(s.hits) != 2 || !strings.Contains(s.hits[0].body, `"2027-01-14_2230"`) ||
-		!strings.Contains(s.hits[0].body, `"schema":4`) || !strings.Contains(s.hits[0].body, `"guard_s":38.1`) ||
+		!strings.Contains(s.hits[0].body, `"schema":5`) || !strings.Contains(s.hits[0].body, `"guard_s":38.1`) ||
 		!strings.Contains(s.hits[0].body, `"next_due":`) {
-		t.Fatalf("renvoi du bilan de version 4 : %+v", s.hits)
+		t.Fatalf("renvoi du bilan de version 5 : %+v", s.hits)
 	}
 }
 

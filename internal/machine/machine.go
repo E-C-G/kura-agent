@@ -57,6 +57,17 @@ func tzFromZoneinfoPath(p string) string {
 	return ""
 }
 
+// OSRelease : champs de /etc/os-release (ID, VERSION_ID…), sinon /usr/lib/os-release ;
+// vide si aucun n'est lisible.
+func OSRelease() map[string]string {
+	for _, p := range []string{"/etc/os-release", "/usr/lib/os-release"} {
+		if data, err := os.ReadFile(p); err == nil {
+			return osRelease(data)
+		}
+	}
+	return nil
+}
+
 // osRelease lit /etc/os-release (format clé=valeur, valeurs éventuellement entre guillemets).
 func osRelease(data []byte) map[string]string {
 	out := map[string]string{}

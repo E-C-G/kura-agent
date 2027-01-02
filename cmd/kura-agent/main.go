@@ -871,6 +871,12 @@ func printSummary(w io.Writer, st *state.Status) {
 		for _, v := range p.Volumes {
 			fmt.Fprintf(w, "\n             volume %s : %s", v.Name, humanSize(v.Size))
 		}
+		if s := p.System; s != nil {
+			fmt.Fprintf(w, "\n             système : %d entrées, %s lus, %d compte(s)", s.Entries, humanSize(s.Size), s.Accounts)
+			if s.Mounts > 0 {
+				fmt.Fprintf(w, ", %d point(s) de montage non traversé(s)", s.Mounts)
+			}
+		}
 		if len(p.Paused) > 0 {
 			fmt.Fprintf(w, "\n             gelés %.0f s : %s", p.PauseS, strings.Join(p.Paused, ", "))
 		}

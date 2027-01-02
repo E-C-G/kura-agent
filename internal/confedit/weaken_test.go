@@ -148,3 +148,20 @@ func TestWeakeningsWhatTheAgentRuns(t *testing.T) {
 		t.Errorf("outil retiré : %q", got)
 	}
 }
+
+// Mode système : un dossier retiré ou une exclusion ajoutée affaiblit la sauvegarde.
+func TestWeakeningsSystem(t *testing.T) {
+	old, cur := weakCfg(), weakCfg()
+	old.Prepare = append(old.Prepare, config.Prepare{ID: "systeme", Type: config.PrepareSystem})
+	cur.Prepare = append(cur.Prepare, config.Prepare{ID: "systeme", Type: config.PrepareSystem,
+		Paths: []string{"/etc", "/root", "/usr/local", "/var/spool/cron"}, Exclude: []string{"/etc/ssh"}})
+	got := strings.Join(Weakenings(old, cur), "\n")
+	for _, want := range []string{"dossiers retirés de la préparation systeme (/opt)", "exclusions ajoutées à la préparation systeme (/etc/ssh)"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("absent : %s\nobtenu :\n%s", want, got)
+		}
+	}
+	if got := Weakenings(cur, old); len(got) != 0 {
+		t.Errorf("dossier ajouté, exclusion retirée : %q", got)
+	}
+}

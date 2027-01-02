@@ -74,4 +74,11 @@ func TestConfigMissing(t *testing.T) {
 	if err := configMissing(dv, none, false); err == nil || !strings.Contains(err.Error(), "Docker Engine sous Linux") {
 		t.Fatalf("docker_volume hors Linux : %v", err)
 	}
+	sys := &config.Config{Prepare: []config.Prepare{{ID: "systeme", Type: config.PrepareSystem}}}
+	if err := configMissing(sys, none, false); err == nil || !strings.Contains(err.Error(), "prepare[0] (systeme) : mode système (type: system) : Linux seulement") {
+		t.Fatalf("system hors Linux : %v", err)
+	}
+	if msg := (&platform.NotImplementedError{Feature: platform.SystemArchive, OS: "Windows"}).Error(); !strings.Contains(msg, "EVO-27") {
+		t.Fatalf("system sous Windows : %s", msg)
+	}
 }

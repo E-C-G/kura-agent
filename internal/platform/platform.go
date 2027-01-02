@@ -14,6 +14,7 @@
 //	fermeture d'applications      procs (pré-tâches)              oui       non (à venir)
 //	export SQL Server             prepare (db_export sqlserver)   oui       non (à venir)
 //	volumes Docker                prepare (docker_volume)         non       Linux
+//	mode système                  prepare (system)                non       Linux (Windows : EVO-27)
 //	test de restauration          verify                          oui       oui (SQL Server : Windows, comme l'export)
 //	certificat de PRA             certificate, pkg/pra            oui       oui
 //	clichés VSS                   vss, runner (vss.enabled)       oui       non (EVO-26 : LVM, btrfs, ZFS)
@@ -48,10 +49,11 @@ const (
 	DockerVolume                       // archive de volumes Docker (préparation docker_volume)
 	Snapshots                          // clichés VSS des sources (section vss, kura-agent vss test)
 	KeepAwake                          // mise en veille automatique bloquée pendant run
+	SystemArchive                      // archive du système (préparation system)
 )
 
 // All : toutes les fonctions, dans l'ordre d'affichage.
-var All = []Feature{Scheduling, Vault, Install, AWSCLISetup, Tray, AppControl, SQLServerExport, DockerVolume, Snapshots, KeepAwake}
+var All = []Feature{Scheduling, Vault, Install, AWSCLISetup, Tray, AppControl, SQLServerExport, DockerVolume, Snapshots, KeepAwake, SystemArchive}
 
 var labels = map[Feature]string{
 	Scheduling:      "planification",
@@ -64,6 +66,7 @@ var labels = map[Feature]string{
 	DockerVolume:    "volumes Docker",
 	Snapshots:       "clichés VSS",
 	KeepAwake:       "blocage de la mise en veille",
+	SystemArchive:   "mode système (type: system)",
 }
 
 func (f Feature) String() string {
@@ -85,6 +88,13 @@ type NotImplementedError struct {
 func (e *NotImplementedError) Error() string {
 	if e.Feature == Snapshots {
 		return fmt.Sprintf("%s : propres à Windows, non pris en charge sous %s (clichés LVM, btrfs, ZFS : EVO-26, à venir)", e.Feature, e.OS)
+	}
+	if e.Feature == SystemArchive {
+		msg := fmt.Sprintf("%s : Linux seulement, non pris en charge sous %s", e.Feature, e.OS)
+		if e.OS == "Windows" {
+			msg += " (mode système Windows : EVO-27, à venir)"
+		}
+		return msg
 	}
 	if e.Feature == DockerVolume {
 		return fmt.Sprintf("%s : non pris en charge sous %s (Docker Engine sous Linux uniquement)", e.Feature, e.OS)

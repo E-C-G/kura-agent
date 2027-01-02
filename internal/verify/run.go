@@ -254,6 +254,11 @@ func (t *test) checkPrepares(ctx context.Context) {
 		if p.Type == config.PrepareDBExport && p.Engine == config.EnginePostgreSQL && !globals && jr.TotalFiles > 0 {
 			agg.Result, agg.Message = CheckFailed, "globals.sql absent (rôles et tablespaces)"
 		}
+		if in, ok := t.cfg.PrepareByID(p.Input); ok && in.Type == config.PrepareSystem && jr.TotalFiles > 0 {
+			if gone := missingFiles(t.states[i], prepare.SystemArchive+k.ext, prepare.SystemInfoFile+k.ext); len(gone) > 0 {
+				agg.Result, agg.Message = CheckFailed, strings.Join(gone, ", ")+" absent (archive du système incomplète)"
+			}
+		}
 		if agg.Files == 0 && agg.Result != CheckFailed {
 			agg.Result, agg.Message = CheckNotTested, "aucun fichier "+k.ext+" relu"
 		}
@@ -266,6 +271,21 @@ func (t *test) checkPrepares(ctx context.Context) {
 		jr.Checks = append(jr.Checks, agg)
 		t.res.Prepares = append(t.res.Prepares, pr)
 	}
+}
+
+// missingFiles : noms absents de l'état d'un job dans le bucket.
+func missingFiles(files []restore.File, names ...string) []string {
+	have := map[string]bool{}
+	for _, f := range files {
+		have[f.Rel] = true
+	}
+	var out []string
+	for _, n := range names {
+		if !have[n] {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // checkOne contrôle un fichier de résultat de préparation.

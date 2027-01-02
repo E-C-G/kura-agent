@@ -660,7 +660,7 @@ func (r *run) prepareDep(p config.Prepare) string {
 // l'entrée ne tourne pas à part.
 func (r *run) streams(p config.Prepare) bool {
 	in, ok := r.cfg.PrepareByID(p.Input)
-	return ok && p.Type == config.PrepareAge && (in.Type == config.PrepareDBExport || in.Type == config.PrepareDocker)
+	return ok && p.Type == config.PrepareAge && (in.Type == config.PrepareDBExport || in.Type == config.PrepareDocker || in.Type == config.PrepareSystem)
 }
 
 // holdDep : pré-tâche dont le programme doit rester fermé pendant p (la sienne, ou celle
