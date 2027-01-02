@@ -67,7 +67,8 @@ func SameNumbers(info prepare.SystemInfo, passwd, group []byte) bool {
 	return same(info.Users, ids(passwd)) && same(info.Groups, ids(group))
 }
 
-// ids lit le nom et le numéro (3e champ) de passwd ou group.
+// ids lit le nom et le numéro (3e champ) de passwd ou group. Un numéro au-delà de 2^31,
+// réservé sous Linux, est ignoré : le compte compte comme absent, ses fichiers à root.
 func ids(data []byte) map[string]int {
 	out := map[string]int{}
 	for _, line := range strings.Split(string(data), "\n") {
@@ -75,7 +76,7 @@ func ids(data []byte) map[string]int {
 		if len(f) < 3 || f[0] == "" {
 			continue
 		}
-		if n, err := strconv.ParseUint(f[2], 10, 32); err == nil {
+		if n, err := strconv.ParseUint(f[2], 10, 31); err == nil {
 			if _, ok := out[f[0]]; !ok {
 				out[f[0]] = int(n)
 			}

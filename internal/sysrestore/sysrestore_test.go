@@ -298,6 +298,9 @@ func TestSameNumbers(t *testing.T) {
 			t.Errorf("%q : %v", passwd, got)
 		}
 	}
+	if got := ids([]byte("a:x:2147483647:\nb:x:2147483648:\nc:x:-1:\nd:x:4294967296:")); len(got) != 1 || got["a"] != 2147483647 {
+		t.Errorf("numéros hors limites : %v", got)
+	}
 	if SameNumbers(info, nil, []byte("shadow:x:43:")) {
 		t.Error("groupe d'un autre numéro")
 	}
