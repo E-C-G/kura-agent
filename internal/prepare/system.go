@@ -53,6 +53,8 @@ type SystemInfo struct {
 	OSName    string `json:"os_name"`
 	Kernel    string `json:"kernel"`
 	Arch      string `json:"arch"`
+	// MachineID : /etc/machine-id, pour reconnaître la même machine à la restauration.
+	MachineID string `json:"machine_id,omitempty"`
 
 	Paths []string `json:"paths"` // dossiers archivés
 	// Absent : dossiers par défaut qui n'existent pas sur la machine.
@@ -223,6 +225,9 @@ func runSystem(ctx context.Context, p config.Prepare, d Deps, tmp string, ps *st
 	info.Host, _ = os.Hostname()
 	rel, m := machine.OSRelease(), machine.Collect("")
 	info.OS, info.OSVersion, info.OSName, info.Kernel, info.Arch = rel["ID"], rel["VERSION_ID"], m.OSName, m.Kernel, runtime.GOARCH
+	if id, err := os.ReadFile("/etc/machine-id"); err == nil {
+		info.MachineID = strings.TrimSpace(string(id))
+	}
 	info.Entries, info.Size, info.Skipped = st.entries, st.bytes, st.skipped
 	info.Mounts = st.mounts[:min(len(st.mounts), systemListMax)]
 	info.Changed, info.ChangedTotal = st.changed[:min(len(st.changed), systemListMax)], len(st.changed)

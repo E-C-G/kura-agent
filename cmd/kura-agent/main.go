@@ -75,6 +75,9 @@ Usage :
   kura-agent restore  CHEMIN | --all  --list [--at DATE] [--json] [--config FICHIER]
   kura-agent restore  CHEMIN | --all  --to DOSSIER [--at DATE] [--yes] [--json] [--config FICHIER]
   kura-agent restore  CHEMIN | --all  --in-place [--replace] [--at DATE] [--list] [--yes] [--json]
+  kura-agent restore  --system [ID] --list | --to DOSSIER | --in-place [--at DATE] [--identity FICHIER]
+                      [--owners by-name|by-number] [--include-identity] [--force-distribution]
+                      [--replace] [--yes] [--config FICHIER]
   kura-agent verify   [--job ID]... [--plan] [--certificate] [--json] [--config FICHIER]
   kura-agent verify   --last [--json]
   kura-agent certificate --last | --list | --public-key [--json]
@@ -118,6 +121,8 @@ Commandes :
                dans un dossier --to absent ou vide, ou à leur place (--in-place : les
                absents ; --replace : aussi ceux qui diffèrent, l'actuel gardé à côté) ;
                --versions : historique d'un fichier ; --list : ce qui serait restauré ;
+               --system (Linux) : remonte la machine depuis l'archive du système, puis
+               /home et /srv avec leurs droits ; clé privée age demandée, jamais gardée ;
                console d'administration
   verify       test de restauration : relit depuis le bucket un échantillon des dernières
                versions (verify.sample_files par job, résultats de préparation entiers,

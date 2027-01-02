@@ -310,7 +310,39 @@ type restorePlan struct {
 	workerInit func() (func(), error)
 	progress   func(done, total int, bytes int64)
 	info       report.RestoreInfo // rempli par execute
+
+	system bool // données de restore --system : les droits sont remis ensuite
 }
+
+// openRestoreLog crée le journal d'une restauration, un par restauration, même pour deux
+// de la même seconde (deux fenêtres de l'icône). Sans journal possible, rien n'est écrit
+// et le chemin est vide.
+func openRestoreLog(d restoreDeps, started time.Time) (io.WriteCloser, string) {
+	if err := os.MkdirAll(d.logsDir, 0o755); err != nil {
+		return noLog{}, ""
+	}
+	for i := 1; i < 100; i++ {
+		name := "restore-" + started.Format("20060102-150405")
+		if i > 1 {
+			name += fmt.Sprintf("-%d", i)
+		}
+		p := filepath.Join(d.logsDir, name+".log")
+		f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		if err == nil {
+			return f, p
+		}
+		break
+	}
+	return noLog{}, ""
+}
+
+type noLog struct{}
+
+func (noLog) Write(p []byte) (int, error) { return len(p), nil }
+func (noLog) Close() error                { return nil }
 
 // execute écrit les fichiers, tient le journal, l'état et le bilan, et résume.
 func execute(ctx context.Context, stdout, stderr io.Writer, d restoreDeps, cfg *config.Config, b restoreBucket,
@@ -318,28 +350,8 @@ func execute(ctx context.Context, stdout, stderr io.Writer, d restoreDeps, cfg *
 	disp := func(s string) string { return dispPath(s, d.windows) }
 	started := d.now()
 	stamp := started.Format("20060102-1504")
-	logPath := ""
-	var logw io.Writer = io.Discard
-	if err := os.MkdirAll(d.logsDir, 0o755); err == nil {
-		// Un journal par restauration, même pour deux restaurations de la même seconde
-		// (deux fenêtres de l'icône).
-		for i := 1; i < 100; i++ {
-			name := "restore-" + started.Format("20060102-150405")
-			if i > 1 {
-				name += fmt.Sprintf("-%d", i)
-			}
-			p := filepath.Join(d.logsDir, name+".log")
-			f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
-			if errors.Is(err, fs.ErrExist) {
-				continue
-			}
-			if err == nil {
-				defer f.Close()
-				logw, logPath = f, p
-			}
-			break
-		}
-	}
+	logw, logPath := openRestoreLog(d, started)
+	defer logw.Close()
 	fmt.Fprintf(logw, "kura-agent %s restore — %s\n", d.version, started.Local().Format("02/01/2006 15:04:05"))
 	fmt.Fprintf(logw, "Commande : kura-agent restore %s\n", quoteArgs(args))
 	account := p.account
@@ -472,7 +484,7 @@ func execute(ctx context.Context, stdout, stderr io.Writer, d restoreDeps, cfg *
 	}
 	if p.mode == "to" {
 		fmt.Fprintf(stdout, " — dans %s\n", p.where)
-		if p.account == "" { // ligne de commande (depuis l'icône, le compte écrit chez lui)
+		if p.account == "" && !p.system { // ligne de commande (depuis l'icône, le compte écrit chez lui)
 			fmt.Fprintln(stdout, "Fichiers réservés aux administrateurs (le bucket ne garde pas les droits d'origine) : "+
 				"les remettre à leur propriétaire, ou restaurer en place.")
 		}

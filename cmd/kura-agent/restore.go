@@ -17,6 +17,7 @@ import (
 	"github.com/E-C-G/kura-agent/internal/creds"
 	"github.com/E-C-G/kura-agent/internal/lock"
 	"github.com/E-C-G/kura-agent/internal/paths"
+	"github.com/E-C-G/kura-agent/internal/platform"
 	"github.com/E-C-G/kura-agent/internal/report"
 	"github.com/E-C-G/kura-agent/internal/restore"
 	"github.com/E-C-G/kura-agent/internal/selfupdate"
@@ -64,6 +65,14 @@ type restoreDeps struct {
 	// lot 3 : restauration en place
 	lock         func() (func(), error) // verrou de la sauvegarde (run.lock)
 	inPlaceOwner func() restore.Owner
+
+	// --system (Linux)
+	system     func() error // prise en charge par ce système
+	systemRoot string       // racine de --in-place (/)
+	hostname   func() (string, error)
+	askLine    func(prompt string) (string, error) // nom de la machine retapé
+	askKey     func(prompt string) (string, error) // clé privée age, jamais affichée
+	workDir    string                              // copies chiffrées, effacées à la fin
 }
 
 // restoreBucket : lecture seule, lister et lire des versions.
@@ -123,6 +132,20 @@ func realRestoreDeps() restoreDeps {
 			return func() { r() }, err
 		},
 		inPlaceOwner: inPlaceOwner,
+		system: func() error {
+			if !platform.Supported(platform.SystemArchive) {
+				return platform.NotImplemented(platform.SystemArchive)
+			}
+			return nil
+		},
+		systemRoot: "/",
+		hostname:   os.Hostname,
+		askLine: func(prompt string) (string, error) {
+			fmt.Fprint(os.Stderr, prompt)
+			return readLine()
+		},
+		askKey:  askSecret,
+		workDir: paths.DataDir(),
 	}
 }
 
@@ -180,7 +203,12 @@ func runRestore(args []string, stdout, stderr io.Writer, d restoreDeps) int {
 	withQuarantine := fs.Bool("include-quarantined", false, "restaure aussi les préfixes en quarantaine (liens apparus pendant une sauvegarde), après examen")
 	asJSON := fs.Bool("json", false, "résultat en JSON")
 	cfgPath := fs.String("config", paths.ConfigFile(), "fichier de configuration installé")
-	pos, flags := splitPositional(args, map[string]bool{"at": true, "to": true, "config": true})
+	system := fs.Bool("system", false, "remonte la machine depuis l'archive du système (préparation system, Linux) : avec --list, --to ou --in-place")
+	identity := fs.String("identity", "", "avec --system : fichier de la clé privée age (demandée sinon), jamais gardée")
+	owners := fs.String("owners", "", "avec --system : by-name (propriétaires repris par nom) ou by-number ; par défaut, by-name sur une autre machine")
+	forceDistribution := fs.Bool("force-distribution", false, "avec --system : restaure malgré une autre distribution ou version")
+	includeIdentity := fs.Bool("include-identity", false, "avec --system : remplace aussi /etc/fstab, /etc/hostname et /etc/machine-id")
+	pos, flags := splitPositional(args, map[string]bool{"at": true, "to": true, "config": true, "identity": true, "owners": true})
 	if err := fs.Parse(flags); err != nil {
 		return 2
 	}
@@ -189,11 +217,17 @@ func runRestore(args []string, stdout, stderr io.Writer, d restoreDeps) int {
 		return exitRestoreRefused
 	}
 	switch {
+	case !*system && (*identity != "" || *owners != "" || *forceDistribution || *includeIdentity):
+		return refuse("--identity, --owners, --force-distribution et --include-identity s'emploient avec --system")
+	case *system && (*all || *versions || *asJSON):
+		return refuse("--system ne prend ni --all, ni --versions, ni --json")
+	case *system && *owners != "" && *owners != ownersByName && *owners != ownersByNumber:
+		return refuse("--owners %q : by-name ou by-number", *owners)
 	case len(pos) > 1:
 		return refuse("un seul chemin à la fois (entre guillemets s'il contient des espaces)")
 	case *all && len(pos) == 1:
 		return refuse("--all ou un chemin, pas les deux")
-	case !*all && len(pos) == 0:
+	case !*system && !*all && len(pos) == 0:
 		return refuse("chemin à restaurer manquant (ou --all)")
 	case *versions && *list:
 		return refuse("--versions ou --list, pas les deux")
@@ -207,6 +241,11 @@ func runRestore(args []string, stdout, stderr io.Writer, d restoreDeps) int {
 		return refuse("--replace s'emploie avec --in-place")
 	case !*versions && !*list && *to == "" && !*inPlace:
 		return refuse("destination manquante : --to DOSSIER, ou --in-place (ou --list pour voir ce qui serait restauré, --versions pour l'historique d'un fichier)")
+	}
+	if *system {
+		if err := d.system(); err != nil {
+			return refuse("%v", err)
+		}
 	}
 	if err := d.checkAdmin(); err != nil {
 		return refuse("%v", err)
@@ -227,6 +266,14 @@ func runRestore(args []string, stdout, stderr io.Writer, d restoreDeps) int {
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return exitRestoreConfig
+	}
+	if *system {
+		opt := systemOptions{at: at, to: *to, inPlace: *inPlace, list: *list, replace: *replace, yes: *yes, quarantined: *withQuarantine,
+			identity: *identity, owners: *owners, forceDistribution: *forceDistribution, includeIdentity: *includeIdentity, args: args}
+		if len(pos) == 1 {
+			opt.id = pos[0]
+		}
+		return restoreSystem(stdout, stderr, d, cfg, opt)
 	}
 	var targets []restore.Target
 	if *all {
@@ -263,9 +310,7 @@ func runRestore(args []string, stdout, stderr io.Writer, d restoreDeps) int {
 	if *versions {
 		return restoreVersions(listCtx, stdout, stderr, b, targets[0], d.windows, *asJSON)
 	}
-	if !at.IsZero() && now.Sub(at) > retention {
-		fmt.Fprintf(stderr, "Attention : au-delà de 90 jours, les versions remplacées ont été effacées par le cycle de vie du bucket : l'état du %s peut être incomplet.\n", at.Format("02/01/2006"))
-	}
+	warnRetention(stderr, now, at)
 	// En place : le verrou de la sauvegarde est pris avant l'inventaire, pour que la
 	// sauvegarde planifiée ne tourne pas pendant la restauration (« déjà en cours »).
 	if *inPlace && !*list {
@@ -295,26 +340,8 @@ func runRestore(args []string, stdout, stderr io.Writer, d restoreDeps) int {
 		}
 		reports = append(reports, listReport{target: t, files: restore.StateAt(vs, t, at, d.windows)})
 	}
-	// Quarantaine : ce qui est passé par un lien apparu pendant une sauvegarde ne vient
-	// pas de la source (profil d'un autre compte, coffre) ; refusé sauf demande expresse.
-	if !*withQuarantine && d.quarantine != nil {
-		q, err := d.quarantine()
-		if err != nil {
-			fmt.Fprintf(stderr, "Quarantaine illisible (%v) : la corriger, ou --include-quarantined après examen.\n", err)
-			return exitRestoreConfig
-		}
-		n := 0
-		for i := range reports {
-			for k, f := range reports[i].files {
-				if f.Problem == "" && state.Quarantined(q, f.Key) {
-					reports[i].files[k].Problem = "en quarantaine (lien apparu pendant une sauvegarde)"
-					n++
-				}
-			}
-		}
-		if n > 0 {
-			fmt.Fprintf(stderr, "Attention : %d fichier(s) en quarantaine ne seront pas restaurés (voir kura-agent status) ; --include-quarantined pour les restaurer après examen.\n", n)
-		}
+	if code := markQuarantine(stderr, d, reports, *withQuarantine); code != 0 {
+		return code
 	}
 	if dest != nil {
 		return restoreTo(ctx, stdout, stderr, d, cfg, b, dest, reports, at, *all, *yes, *asJSON, args)
@@ -332,6 +359,57 @@ func runRestore(args []string, stdout, stderr io.Writer, d restoreDeps) int {
 		printList(stdout, r, at, d.windows)
 	}
 	return exitRestoreOK
+}
+
+// Valeurs de --owners.
+const (
+	ownersByName   = "by-name"
+	ownersByNumber = "by-number"
+)
+
+// systemOptions : options de restore --system.
+type systemOptions struct {
+	id                                 string // préparation system, s'il y en a plusieurs
+	at                                 time.Time
+	to                                 string
+	inPlace, list, replace, yes        bool
+	quarantined                        bool
+	identity, owners                   string
+	forceDistribution, includeIdentity bool
+	args                               []string
+}
+
+func warnRetention(stderr io.Writer, now, at time.Time) {
+	if !at.IsZero() && now.Sub(at) > retention {
+		fmt.Fprintf(stderr, "Attention : au-delà de 90 jours, les versions remplacées ont été effacées par le cycle de vie du bucket : l'état du %s peut être incomplet.\n", at.Format("02/01/2006"))
+	}
+}
+
+// markQuarantine écarte ce qui est passé par un lien apparu pendant une sauvegarde : il ne
+// vient pas de la source (profil d'un autre compte, coffre) ; refusé sauf demande expresse.
+// 0 si l'on continue.
+func markQuarantine(stderr io.Writer, d restoreDeps, reports []listReport, include bool) int {
+	if include || d.quarantine == nil {
+		return 0
+	}
+	q, err := d.quarantine()
+	if err != nil {
+		fmt.Fprintf(stderr, "Quarantaine illisible (%v) : la corriger, ou --include-quarantined après examen.\n", err)
+		return exitRestoreConfig
+	}
+	n := 0
+	for i := range reports {
+		for k, f := range reports[i].files {
+			if f.Problem == "" && state.Quarantined(q, f.Key) {
+				reports[i].files[k].Problem = "en quarantaine (lien apparu pendant une sauvegarde)"
+				n++
+			}
+		}
+	}
+	if n > 0 {
+		fmt.Fprintf(stderr, "Attention : %d fichier(s) en quarantaine ne seront pas restaurés (voir kura-agent status) ; --include-quarantined pour les restaurer après examen.\n", n)
+	}
+	return 0
 }
 
 // dispPath : chemin tel que le système l'écrit (\ sous Windows).

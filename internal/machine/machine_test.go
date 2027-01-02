@@ -27,7 +27,7 @@ func TestLinuxName(t *testing.T) {
 		{"PRETTY_NAME='Arch Linux'\nNAME='Arch Linux'\n", "Arch Linux", ""},
 		{"", "", ""},
 	} {
-		n, b := linuxName(osRelease([]byte(c.release)))
+		n, b := linuxName(ParseOSRelease([]byte(c.release)))
 		if n != c.name || b != c.build {
 			t.Errorf("%q : %q / %q, attendu %q / %q", c.release, n, b, c.name, c.build)
 		}

@@ -31,10 +31,10 @@ Console d'administration associée : [E-C-G/kura-ctl](https://github.com/E-C-G/k
 | 15 | Fréquence et filtre par job (EVO-01) : `include`, `every`, `days`, résultat `not_due`, `run --all`, retard par job, schéma 3 du webhook | **fait** |
 | 16 | Certificat de PRA (EVO-22) : clé de signature Ed25519 du poste remise par le paquet `.kura` (secret `ed25519`, paquet « clé de signature seule »), format `kura-pra` v1 (`pkg/pra`), `verify --certificate` et `verify.certificate`, `kura-agent certificate`, RPO et RTO, bilan (lot 1) ; import, PDF et alertes dans la console kura-ctl (lots 2 à 4) | lot 1 **fait** |
 | 17 | Durcissements (EVO-37 à 41) : test de restauration sans « ok » sans fichier relu ni quarantaine lue, certificat signé à la fin du test seulement, contenu non relu signalé ; écritures qui ne suivent jamais un lien dans les dossiers de l'agent ; suspension toujours signalée, affaiblissements complétés, canal de l'icône réservé à l'agent ; noms de bases, adresses internes du bilan, CLI AWS hors PATH, recompte du garde-fou, numéro du certificat, `KURA_DEV` sous root, simulation de l'éditeur, actions épinglées | **fait** |
-| 18 | Clichés VSS sous Windows (EVO-06) : section `vss`, sources des jobs lues dans un cliché sans writers pris juste avant la synchronisation (second jeu après la pré-tâche), chemins d'origine dans tout ce qui s'affiche, lecture directe et avertissement si le cliché est impossible, `snapshot` au bilan et schéma 4 du webhook, `kura-agent vss test`, contrôles de `validate` (lot 1) ; préparations `zip`, `gpg` et `age` lues dans le même jeu que les jobs (lot 2) ; modèle Windows et page du poste dans la console kura-ctl (lot 3) | lots 1 et 2 **faits** |
+| 18 | Clichés VSS sous Windows (EVO-06) : section `vss`, sources des jobs lues dans un cliché sans writers pris juste avant la synchronisation (second jeu après la pré-tâche), chemins d'origine dans tout ce qui s'affiche, lecture directe et avertissement si le cliché est impossible, `snapshot` au bilan et schéma 4 du webhook, `kura-agent vss test`, contrôles de `validate` (lot 1) ; préparations `zip`, `gpg` et `age` lues dans le même jeu que les jobs (lot 2) ; modèle Windows et page du poste dans la console kura-ctl (lot 3) | lots 1 à 3 **faits** |
 | 19 | Canal de mise à jour (EVO-42) : `update.channel` (`stable`, `beta`, `pre-release`), versions `-alpha.N`, `-beta.N`, `-rc.N`, `self-update --channel`, canal affiché par `status` et l'icône, publication des préversions et correctif stable depuis `release/X.Y` (lot 1) ; `self-update --to-stable`, configuration relue par la version visée avant une descente ou un `--rollback` (lot 2) ; choix du canal dans la console kura-ctl (lot 3) | lots 1 et 2 **faits** |
 | 20 | Mise en veille pendant une sauvegarde : veille automatique bloquée pendant `run` sous Windows, reprise au réveil sans perdre de tentative, veille signalée au bilan | **fait** |
-| 21 | Mode système Linux (EVO-24) : préparation `system`, archive de `/etc`, `/root`, `/usr/local`, `/opt` et `/var/spool/cron` avec propriétaires, droits, ACL, attributs et liens, toujours chiffrée par age, `system.json`, schéma 5 du webhook (lot 1) ; manifeste des droits de `/home` et `/srv` (lot 2) ; `restore --system` guidé (lot 3) ; modèle Linux et fiche de restauration dans la console kura-ctl (lot 4) | lots 1 et 2 **faits** |
+| 21 | Mode système Linux (EVO-24) : préparation `system`, archive de `/etc`, `/root`, `/usr/local`, `/opt` et `/var/spool/cron` avec propriétaires, droits, ACL, attributs et liens, toujours chiffrée par age, `system.json`, schéma 5 du webhook (lot 1) ; manifeste des droits de `/home` et `/srv` (lot 2) ; `restore --system` guidé (lot 3) ; modèle Linux et fiche de restauration dans la console kura-ctl (lot 4) | lots 1 à 3 **faits** |
 
 Commandes disponibles : `run`, `validate`, `status`, `history`, `credentials`, `import`, `install`, `config`,
 `uninstall`, `suspend`, `tray`, `self-update`, `restore`, `verify`, `certificate`, `vss`, `version`.
@@ -58,7 +58,7 @@ séparées, un fichier par système, et recensées dans `internal/platform` :
 | fermeture d'applications | `procs` (pré-tâches) | oui | non pris en charge |
 | export SQL Server | `prepare` (`db_export`, `engine: sqlserver`) | oui | non pris en charge (PostgreSQL, MySQL : oui) |
 | volumes Docker | `prepare` (`docker_volume`), `docker` | non pris en charge | Linux : oui (Docker Engine, root) ; macOS : non pris en charge |
-| mode système | `prepare` (`system`) | non pris en charge (EVO-27) | Linux : oui (Ubuntu 24.04, Debian 12) ; macOS : non pris en charge |
+| mode système | `prepare` (`system`), `sysrestore` | non pris en charge (EVO-27) | Linux : oui (Ubuntu 24.04, Debian 12) ; macOS : non pris en charge |
 | test de restauration | `verify` | oui | oui ; le contrôle d'une sauvegarde SQL Server (`RESTORE VERIFYONLY`) suit l'export SQL Server, Windows seul |
 | certificat de PRA | `certificate`, `pkg/pra` | oui | oui (clé dans le coffre de chaque système) |
 | clichés VSS | `vss`, `runner` (section `vss`, `kura-agent vss test`) | oui | non pris en charge (clichés LVM, btrfs, ZFS : EVO-26) |
@@ -210,7 +210,9 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
   bucket local, `.ost` de `FilesNotToSnapshot` gardé, cliché disparu après l'exécution) et lancement
   du binaire ;
 - Linux, en root : archive du système extraite par GNU tar et comparée à l'origine (`KURA_TEST_SYSTEM=1`,
-  propriétaires, droits, ACL, capacités) ; volumes Docker contre le Docker Engine du runner ;
+  propriétaires, droits, ACL, capacités) ; machine sauvegardée dans un conteneur et remontée par
+  `restore --system` dans un autre, neuf, où les comptes ont d'autres numéros (`sshd -t`, `visudo -c`,
+  services démarrés ; `KURA_TEST_SYSTEM=save` puis `restore`) ; volumes Docker contre le Docker Engine du runner ;
 - Debian 12 : unités générées relues par `systemd-analyze verify` avec systemd 252 (secrets déclarés
   un par un), paquet deb installé puis purgé.
 
@@ -853,6 +855,11 @@ fichiers ; il n'est pas mis en attente s'il ne passe pas.
 `mode` : `to` (dossier à part), `in_place` ou `replace` (`to` vaut alors `en place`) ;
 `result` : `ok`, `partial` (des fichiers en échec) ou `interrupted` ; `at` est absent pour
 l'état de la dernière sauvegarde.
+
+`restore --system` ajoute `system` (absent sinon) : `archived_at` (date de l'archive), `entries`, `created`,
+`replaced`, `rights` (droits seuls remis), `same`, `kept` (laissés : identité, comptes), `accounts` (comptes et groupes
+absents de la machine), `stripped` (bits setuid ou setgid retirés), `manifest`, `manifest_applied`,
+`manifest_missing`. Des nombres et une date, jamais un nom tiré de l'archive.
 
 ### Désactivation signalée (EVO-31)
 
@@ -1683,8 +1690,9 @@ jobs:
   la dernière archive chiffrée.
 - **Test de restauration.** L'agent n'a pas la clé privée : `verify` contrôle la structure des
   fichiers chiffrés et leur présence, pas le contenu de l'archive.
-- **Restaurer à la main**, sur une machine installée avec la même distribution, en root, dans un
-  dossier à part d'abord :
+- **Restaurer** : `kura-agent restore --system`, voir
+  [Remonter une machine](#remonter-une-machine--restore---system-linux). À la main, sans l'agent, en root,
+  dans un dossier à part d'abord :
 
   ```sh
   age -d -i cle-privee.txt system.json.age                       # date, distribution, comptes
@@ -2020,6 +2028,64 @@ Codes de sortie : 0 restauration faite, ou rien à restaurer · 1 restauration p
 interrompue (relancer la même commande) · 3 configuration illisible, chemin hors des sources des
 jobs, clé absente · 4 refusé (droits, options, destination, confirmation, espace disque) ·
 5 bucket injoignable ou clé refusée, rien n'a été écrit.
+
+### Remonter une machine : `restore --system` (Linux)
+
+Remet en place l'[archive du système](#mode-système-system-linux), puis `/home` et `/srv` par leur job,
+puis leurs droits. La machine doit déjà être installée avec la **même distribution**, l'agent installé
+avec la configuration de la machine à remonter, et la clé privée age à portée de main. En root. Suspendre
+d'abord la sauvegarde planifiée (`kura-agent suspend 24h`) : la machine neuve enverrait sinon son propre
+système par-dessus (les versions d'avant restent, `--at`).
+
+```sh
+sudo kura-agent restore --system --list [--at DATE]          # contenu de l'archive, sans rien écrire
+sudo kura-agent restore --system --list --in-place           # ce qui changerait sur cette machine
+sudo kura-agent restore --system --in-place                  # sur la machine elle-même
+sudo kura-agent restore --system --to /mnt/neuf              # vers une machine montée à part
+```
+
+Déroulé, avec un arrêt avant chaque étape qui écrit :
+
+1. **Contrôles.** La clé privée age est demandée (non affichée), ou lue dans `--identity FICHIER` : clé age ou
+   clé SSH sans phrase de passe. Elle n'est jamais gardée. L'archive est téléchargée dans
+   `/var/lib/kura`, toujours chiffrée, et effacée à la fin. La distribution et sa version (majeure ; `24.04` en
+   entier pour Ubuntu) doivent être celles de l'archive, sinon arrêt, sauf `--force-distribution`.
+2. **Aperçu.** Date et empreinte SHA-256 de l'archive, entrées à créer, à remplacer, déjà identiques, comptes
+   absents. Toute l'archive est lue avant la première écriture : tronquée, modifiée, avec un chemin absolu,
+   un `..`, une entrée hors des dossiers annoncés ou un fichier du coffre, elle est refusée en entier.
+   **Comparer la date avec l'historique de la machine** : qui détient la clé du bucket et la clé publique age
+   peut fabriquer une archive valide.
+3. **Système.** Avec `--in-place`, le nom de la machine est à retaper, même avec `--yes`, et le verrou de la
+   sauvegarde est pris. Un fichier identique est laissé ; un fichier au même contenu retrouve ses droits ; un
+   fichier différent est remplacé d'un coup, l'actuel gardé à côté en **`<fichier>.kura-avant`** (puis
+   `.kura-avant.2` : une copie n'est jamais écrasée). Un fichier absent de l'archive n'est pas effacé.
+4. **Données.** Les dossiers du manifeste reviennent par leur job comme avec `restore --in-place` : fichiers
+   absents seulement, `--replace` pour remplacer aussi ceux qui diffèrent. Le manifeste remet ensuite
+   propriétaires, modes, ACL et attributs, recrée les dossiers vides et les liens, et refait les liens
+   physiques. Il ne touche jamais au contenu d'un fichier, ni à un fichier qui a un autre nom inconnu de lui.
+5. **Fin.** Liste des vérifications avant de redémarrer (UUID de `fstab`, réseau, `sshd -t`, `visudo -c`,
+   services), journal `restore-….log` et ligne au bilan.
+
+- **Identité.** `/etc/fstab`, `/etc/hostname` et `/etc/machine-id` déjà présents ne sont remplacés qu'avec
+  `--include-identity`. Sinon la version de l'archive est posée à côté, en `.kura-archive`, lisible par root
+  seul.
+- **Propriétaires** (`--owners`). `by-name`, par défaut sur une autre machine : chaque compte est retrouvé par
+  son nom, même s'il a un autre numéro, ACL comprises. Les comptes de la machine restent alors les siens :
+  `/etc/passwd`, `group`, `shadow`, `gshadow`, `subuid` et `subgid` ne sont pas remplacés (version de l'archive en
+  `.kura-archive`), car ses autres fichiers portent ses numéros. Un compte absent est listé ; ses fichiers
+  restent à root, sans bit setuid, et il sort des ACL : le créer, puis relancer la même commande.
+  `by-number`, par défaut sur la même machine (même `machine-id`, mêmes numéros) ou dans un dossier sans
+  comptes : numéros et comptes de l'archive.
+- **Liens.** Jamais suivis : un lien qui occupe la place d'un dossier de l'archive est mis de côté en
+  `.kura-avant`. Avec `--to`, un lien relatif qui remonterait au-dessus de la racine n'est pas créé, et signalé.
+- **`.kura-avant` à effacer** une fois la machine vérifiée : certains services lisent tous les fichiers
+  d'un dossier (`sites-enabled` de nginx, `interfaces.d`).
+- **Points de montage** : un fichier monté (`/etc/resolv.conf` d'un conteneur) ne peut pas être remplacé ; il est
+  signalé en échec.
+- **Interrompue**, la même commande relancée ne refait que ce qui manque.
+
+Codes de sortie : ceux de `restore` ; 1 aussi quand l'étape des données a été refusée à la confirmation. Au
+bilan, les données forment une première ligne et le système une seconde, avec `system` (voir le webhook).
 
 ### Tester la restauration : `kura-agent verify`
 
@@ -2357,6 +2423,7 @@ internal/secdir/    dossiers réservés : ACL et refus des points de reparse (Wi
 internal/selfupdate/ nouvelles versions : releases GitHub, canal du poste, attestation de release vérifiée (sigstore-go)
 internal/prepare/   préparations : outils vérifiés (droits, version), zone de préparation, archive zip, exports, volumes Docker, archive du système (system.go, tar_unix.go), manifeste des droits (rights_unix.go), chiffrement
 internal/restore/   restauration : chemin → clé, versions du bucket (SDK AWS), état à une date, écriture confinée
+internal/sysrestore/ restore --system (Linux) : extraction de l'archive du système, propriétaires par nom, manifeste des droits
 internal/verify/    test de restauration : inventaire, échantillon, téléchargement, ETag, source, contrôles des préparations, verify.json
 internal/vss/       clichés VSS (Windows) : API vssapi.dll sans writers, volumes, writers, espace des clichés ; correspondance des chemins (portable)
 internal/fakes3/    faux bucket S3 en mémoire pour les essais de la vraie CLI AWS (tests seulement)
