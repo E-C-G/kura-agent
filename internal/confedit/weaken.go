@@ -108,6 +108,16 @@ func Weakenings(old, cur *config.Config) []string {
 		if p.Type == config.PrepareDocker && p.Paused() && (!ok || o.Type != config.PrepareDocker || !o.Paused()) {
 			add("préparation %s : gel des conteneurs (le service rejoint le groupe docker)", p.ID)
 		}
+		if ok && p.Type == config.PrepareSystem && o.Type == config.PrepareSystem {
+			was, _ := o.SystemPaths()
+			now, _ := p.SystemPaths()
+			if gone := newItems(now, was); len(gone) > 0 {
+				add("dossiers retirés de la préparation %s (%s)", p.ID, strings.Join(gone, ", "))
+			}
+			if extra := newItems(o.Exclude, p.Exclude); len(extra) > 0 {
+				add("exclusions ajoutées à la préparation %s (%s)", p.ID, strings.Join(extra, ", "))
+			}
+		}
 	}
 	if !reflect.DeepEqual(old.PreTasks, cur.PreTasks) {
 		add("tâches avant la sauvegarde (pre_tasks) changées")

@@ -202,6 +202,7 @@ const (
 	PrepareGPG      = "gpg"
 	PrepareAge      = "age"
 	PrepareDocker   = "docker_volume"
+	PrepareSystem   = "system"
 )
 
 // Valeurs par défaut de docker_volume.
@@ -262,6 +263,10 @@ type Prepare struct {
 	Pause    *bool    `yaml:"pause"`
 	MaxPause Duration `yaml:"max_pause"`
 	DataRoot string   `yaml:"data_root"`
+
+	// system (Linux) : dossiers du système archivés d'un bloc (EVO-24) ; vide :
+	// SystemDefaultPaths (voir SystemPaths). Exclude s'ajoute à SystemExclusions.
+	Paths []string `yaml:"paths"`
 
 	// Unavailable : la source ne se résout pas sur cette machine (compte supprimé) ; la
 	// préparation échoue avec ce message, les autres continuent. Rempli par Expand.

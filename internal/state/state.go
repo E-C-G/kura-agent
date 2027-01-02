@@ -153,6 +153,8 @@ type PrepareStatus struct {
 	PauseS    float64        `json:"pause_s,omitempty"`
 	DurationS float64        `json:"duration_s"`
 	Message   string         `json:"message,omitempty"`
+	// System : archive du système (system) ; des nombres seulement, jamais un chemin.
+	System *SystemStatus `json:"system,omitempty"`
 	// Snapshot, SnapshotError : comme pour un job, source lue dans un cliché VSS (zip,
 	// gpg et age avec source ; EVO-06).
 	Snapshot      string `json:"snapshot,omitempty"`
@@ -164,6 +166,15 @@ type VolumeStatus struct {
 	Name    string `json:"name"`
 	Size    int64  `json:"size"`    // octets de l'archive
 	Entries int    `json:"entries"` // fichiers, dossiers et liens
+}
+
+// SystemStatus : ce que contient une archive du système (EVO-24).
+type SystemStatus struct {
+	Entries  int   `json:"entries"`  // fichiers, dossiers et liens
+	Size     int64 `json:"size"`     // octets lus, avant compression
+	Changed  int   `json:"changed"`  // fichiers modifiés ou disparus pendant la lecture
+	Accounts int   `json:"accounts"` // comptes propriétaires distincts
+	Mounts   int   `json:"mounts"`   // points de montage non traversés
 }
 
 // JobStatus résume un job.

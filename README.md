@@ -34,6 +34,7 @@ Console d'administration associée : [E-C-G/kura-ctl](https://github.com/E-C-G/k
 | 18 | Clichés VSS sous Windows (EVO-06) : section `vss`, sources des jobs lues dans un cliché sans writers pris juste avant la synchronisation (second jeu après la pré-tâche), chemins d'origine dans tout ce qui s'affiche, lecture directe et avertissement si le cliché est impossible, `snapshot` au bilan et schéma 4 du webhook, `kura-agent vss test`, contrôles de `validate` (lot 1) ; préparations `zip`, `gpg` et `age` lues dans le même jeu que les jobs (lot 2) ; modèle Windows et page du poste dans la console kura-ctl (lot 3) | lots 1 et 2 **faits** |
 | 19 | Canal de mise à jour (EVO-42) : `update.channel` (`stable`, `beta`, `pre-release`), versions `-alpha.N`, `-beta.N`, `-rc.N`, `self-update --channel`, canal affiché par `status` et l'icône, publication des préversions et correctif stable depuis `release/X.Y` (lot 1) ; `self-update --to-stable`, configuration relue par la version visée avant une descente ou un `--rollback` (lot 2) ; choix du canal dans la console kura-ctl (lot 3) | lots 1 et 2 **faits** |
 | 20 | Mise en veille pendant une sauvegarde : veille automatique bloquée pendant `run` sous Windows, reprise au réveil sans perdre de tentative, veille signalée au bilan | **fait** |
+| 21 | Mode système Linux (EVO-24) : préparation `system`, archive de `/etc`, `/root`, `/usr/local`, `/opt` et `/var/spool/cron` avec propriétaires, droits, ACL, attributs et liens, toujours chiffrée par age, `system.json`, schéma 5 du webhook (lot 1) ; manifeste des droits de `/home` et `/srv` (lot 2) ; `restore --system` guidé (lot 3) ; modèle Linux et fiche de restauration dans la console kura-ctl (lot 4) | lot 1 **fait** |
 
 Commandes disponibles : `run`, `validate`, `status`, `history`, `credentials`, `import`, `install`, `config`,
 `uninstall`, `suspend`, `tray`, `self-update`, `restore`, `verify`, `certificate`, `vss`, `version`.
@@ -57,6 +58,7 @@ séparées, un fichier par système, et recensées dans `internal/platform` :
 | fermeture d'applications | `procs` (pré-tâches) | oui | non pris en charge |
 | export SQL Server | `prepare` (`db_export`, `engine: sqlserver`) | oui | non pris en charge (PostgreSQL, MySQL : oui) |
 | volumes Docker | `prepare` (`docker_volume`), `docker` | non pris en charge | Linux : oui (Docker Engine, root) ; macOS : non pris en charge |
+| mode système | `prepare` (`system`) | non pris en charge (EVO-27) | Linux : oui (Ubuntu 24.04, Debian 12) ; macOS : non pris en charge |
 | test de restauration | `verify` | oui | oui ; le contrôle d'une sauvegarde SQL Server (`RESTORE VERIFYONLY`) suit l'export SQL Server, Windows seul |
 | certificat de PRA | `certificate`, `pkg/pra` | oui | oui (clé dans le coffre de chaque système) |
 | clichés VSS | `vss`, `runner` (section `vss`, `kura-agent vss test`) | oui | non pris en charge (clichés LVM, btrfs, ZFS : EVO-26) |
@@ -207,6 +209,8 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath \
   (`KURA_TEST_VSS=1` : fichier ouvert en exclusif relu dans le cliché, CLI AWS du runner vers un faux
   bucket local, `.ost` de `FilesNotToSnapshot` gardé, cliché disparu après l'exécution) et lancement
   du binaire ;
+- Linux, en root : archive du système extraite par GNU tar et comparée à l'origine (`KURA_TEST_SYSTEM=1`,
+  propriétaires, droits, ACL, capacités) ; volumes Docker contre le Docker Engine du runner ;
 - Debian 12 : unités générées relues par `systemd-analyze verify` avec systemd 252 (secrets déclarés
   un par un), paquet deb installé puis purgé.
 
@@ -681,7 +685,7 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
 ```json
 {
   "event": "run_finished",
-  "schema": 4,
+  "schema": 5,
   "host": "SRV01",
   "profile": "acme-srv01",
   "bucket": "acme-srv01",
@@ -699,7 +703,9 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
     { "id": "compta-db", "type": "db_export", "result": "ok", "size": 52428800, "duration_s": 41.2,
       "databases": ["compta"] },
     { "id": "volumes", "type": "docker_volume", "result": "ok", "files": 2, "size": 7340032, "duration_s": 198.6,
-      "pause_s": 12.4, "paused": ["app-db-1"], "volumes": [{ "name": "app_pgdata", "size": 7340032, "entries": 1532 }] }
+      "pause_s": 12.4, "paused": ["app-db-1"], "volumes": [{ "name": "app_pgdata", "size": 7340032, "entries": 1532 }] },
+    { "id": "systeme-chiffre", "type": "age", "result": "ok", "files": 2, "size": 48234496, "duration_s": 21.7,
+      "system": { "entries": 3412, "size": 157286400, "changed": 0, "accounts": 9, "mounts": 0 } }
   ],
   "jobs": [
     { "id": "data", "result": "ok", "uploaded": 214, "deleted": 3, "exit_code": 0,
@@ -739,7 +745,7 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
   (octets), `message` ; depuis le schéma 2, `duration_s`, `databases` (`db_export`), et pour
   `docker_volume` `pause_s` (temps de gel des conteneurs), `paused` (conteneurs gelés), `volumes`
   (`name`, `size`, `entries`) ; depuis le schéma 4, `snapshot` et `snapshot_error` (`zip`, `gpg`
-  et `age` avec `source` lus dans un cliché VSS).
+  et `age` avec `source` lus dans un cliché VSS) ; depuis le schéma 5, `system` (voir plus bas).
 - **Schéma 2** (agent 0.24 et suivants) : `schema` vaut 2 ; un bilan sans `schema` est de la
   version 1. Aucun champ de la version 1 n'est renommé, retiré ni changé de type : un scénario
   Make ou n8n existant continue de fonctionner. Champs ajoutés :
@@ -779,6 +785,11 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
   `phases.snapshot_s` (création et libération des clichés), et les mêmes `snapshot` et
   `snapshot_error` pour les préparations qui lisent un dossier du poste (`prepares[]`). Sans
   section `vss`, ces champs sont absents.
+- **Schéma 5** (agent 0.32 et suivants) : `schema` vaut 5 ; ajoute `prepares[].system` pour une
+  [archive du système](#mode-système-system-linux) : `entries` (fichiers, dossiers et liens), `size`
+  (octets lus, avant compression), `changed` (fichiers modifiés ou disparus pendant la lecture),
+  `accounts` (comptes propriétaires distincts), `mounts` (points de montage non traversés). Des
+  nombres seulement, jamais un chemin ni un nom de compte. Absent sans préparation `system`.
 - **Confidentialité.** Le bilan part chez un tiers et se limite au suivi : nom de la machine,
   système et version, architecture, date de démarrage, lettres de lecteur ou points de montage,
   espace libre, durées, noms des jobs et des processus fermés. Jamais d'adresse IP ou MAC, de
@@ -1600,6 +1611,76 @@ jobs:
   (`tar -xzpf appli_db.tar.gz --numeric-owner -C /var/lib/docker/volumes/appli_db/_data`) et
   redémarrer.
 
+### Mode système (`system`, Linux)
+
+La synchronisation vers le bucket perd le propriétaire, le groupe, les bits spéciaux, les ACL et les
+liens : des fichiers de `/etc` restaurés par un job ordinaire donnent une machine fausse (sudoers,
+clés SSH, services). Une préparation `system` les archive d'un bloc, avec tout cela, pour remonter la
+machine sur une installation neuve de la même distribution.
+
+```yaml
+prepare:
+  - id: systeme
+    type: system
+    # paths: [/etc, /root, /usr/local, /opt, /var/spool/cron]   # valeurs par défaut
+    # exclude: ["/opt/*/tmp/**"]           # en plus des exclusions par défaut
+    # timeout: 1h
+  - id: systeme-chiffre
+    type: age                              # obligatoire
+    input: systeme
+
+jobs:
+  - id: systeme
+    source: "${STAGING:systeme-chiffre}"
+    destination: SYSTEME
+    every: 24h                             # une archive par jour
+```
+
+- **Chiffrement obligatoire.** L'archive contient `/etc/shadow`, les clés SSH de la machine, `/root` et
+  les mots de passe des services : sans préparation `age` qui la prend pour `input`, ou avec un job sur
+  la version en clair, la configuration est refusée (`gpg` aussi). Elle est chiffrée au fil de la
+  lecture : aucune copie en clair n'est écrite sur le disque, même en cas d'échec. Sans la clé privée
+  age, elle est illisible : la garder hors de la machine.
+- **Contenu.** `system.tar.gz.age` : chaque entrée avec son propriétaire et son groupe (numéros et
+  noms), son mode et ses bits spéciaux, sa date à la nanoseconde, ses ACL POSIX, ses attributs
+  `security.*` (capacités de fichiers, contexte SELinux) et `user.*` ; liens symboliques gardés comme
+  liens, liens physiques gardés. Les attributs `trusted.*`, qui demandent `CAP_SYS_ADMIN`, ne sont
+  **pas** sauvegardés. Tubes, sockets et périphériques sont laissés de côté. `system.json.age`, à côté :
+  date, machine, distribution et version, noyau, dossiers, exclusions, nombre d'entrées, comptes et
+  groupes cités, points de montage non traversés, fichiers modifiés pendant la lecture.
+- **Dossiers.** Un dossier par défaut absent de la machine est ignoré ; un dossier de `paths` absent
+  est une erreur. Un lien à la place d'un dossier est refusé (indiquer le dossier réel). L'archive ne
+  traverse aucun point de montage : un disque monté sous `/opt` y figure comme un dossier vide, et se
+  sauvegarde par un job ou par son propre chemin dans `paths`. Les données volumineuses (`/home`,
+  `/srv`) et celles des services (`/var/lib`) restent à des jobs ordinaires, incrémentaux ; les bases
+  et volumes Docker à `db_export` et `docker_volume`.
+- **Exclusions toujours appliquées**, même si `paths` change : le coffre de Kura et la clé qui le
+  chiffre (`/etc/credstore.encrypted`, `/var/lib/systemd/credential.secret`, `/run/credentials`), les
+  dossiers de l'agent (`/etc/kura`, `/var/lib/kura`, `/var/log/kura`), reconnus aussi à leur identité
+  de fichier, et les caches (`/root/.cache`, `**/__pycache__`, `/opt/**/cache`). Dans `exclude`, des
+  chemins absolus ou des motifs qui commencent par `*` ; `*` prend n'importe quoi, `/` compris.
+- **Machine en marche.** Un fichier modifié, remplacé ou effacé pendant la lecture donne un
+  avertissement au bilan (nombre seulement ; noms dans `run.log` et `system.json`). Un fichier ou un
+  dossier illisible fait échouer la préparation : rien n'est envoyé.
+- **Espace disque** : en plus de la réserve de 2 Go, l'espace libre doit dépasser de 20 % la taille de
+  la dernière archive chiffrée.
+- **Test de restauration.** L'agent n'a pas la clé privée : `verify` contrôle la structure des deux
+  fichiers chiffrés et leur présence, pas le contenu de l'archive.
+- **Restaurer à la main**, sur une machine installée avec la même distribution, en root, dans un
+  dossier à part d'abord :
+
+  ```sh
+  age -d -i cle-privee.txt system.json.age                       # date, distribution, comptes
+  mkdir /root/systeme && cd /root/systeme
+  age -d -i cle-privee.txt /chemin/system.tar.gz.age \
+    | tar -xzp --same-owner --acls --xattrs --xattrs-include='*'
+  ```
+
+  `--xattrs-include='*'` est nécessaire : sans lui, GNU tar laisse de côté les capacités de fichiers.
+  Les propriétaires sont repris par leur nom quand le compte existe, sinon par leur numéro
+  (`--numeric-owner` : toujours par numéro) ; les comptes cités par une ACL le sont toujours par
+  numéro. Ne pas écraser `/etc/fstab`, `/etc/hostname` ni `/etc/machine-id` d'une machine neuve.
+
 ### Chiffrement (`gpg`, `age`)
 
 Une préparation `gpg` ou `age` chiffre, pour une ou plusieurs clés publiques, le résultat d'une
@@ -2243,7 +2324,7 @@ internal/diskfree/  espace libre et taille d'un volume, racine ou point de monta
 internal/power/     mise en veille automatique bloquée pendant run (Windows), veilles repérées pendant une exécution
 internal/state/     status.json, history.jsonl, locked.json, suspend.json et suspensions.jsonl
 internal/history/   bilan d'une période tiré de history.jsonl : prévues et manquées, taux, trous, durées, jobs, préparations ; texte (text.go) partagé par kura-agent history et l'icône
-internal/report/    bilan vers healthchecks (texte, text.go) ou webhook (JSON, schéma 4), file d'attente pending ; signaux de désactivation (protection.go, protection_changed)
+internal/report/    bilan vers healthchecks (texte, text.go) ou webhook (JSON, schéma 5), file d'attente pending ; signaux de désactivation (protection.go, protection_changed)
 internal/ipc/       dialogue run ↔ icône : messages JSON, canal nommé par session
 internal/tray/      icône : modèle d'affichage (portable), interface Win32, fenêtre de détails et son onglet « 30 derniers jours » (details.go portable), éditeur de configuration
 internal/confedit/  modification de la configuration : différences, secrets en clair, copies .bak, champs changés, affaiblissements de la protection (weaken.go)
@@ -2257,7 +2338,7 @@ internal/paths/     emplacements sur disque
 internal/safefile/  écritures dans les dossiers de l'agent sans jamais suivre un lien (temporaire exclusif renommé, ajout refusé sur un lien ou le fichier d'un autre compte)
 internal/secdir/    dossiers réservés : ACL et refus des points de reparse (Windows), refus d'un lien et d'un autre propriétaire (Linux, macOS)
 internal/selfupdate/ nouvelles versions : releases GitHub, canal du poste, attestation de release vérifiée (sigstore-go)
-internal/prepare/   préparations : outils vérifiés (droits, version), zone de préparation, archive zip
+internal/prepare/   préparations : outils vérifiés (droits, version), zone de préparation, archive zip, exports, volumes Docker, archive du système (system.go, tar_unix.go), chiffrement
 internal/restore/   restauration : chemin → clé, versions du bucket (SDK AWS), état à une date, écriture confinée
 internal/verify/    test de restauration : inventaire, échantillon, téléchargement, ETag, source, contrôles des préparations, verify.json
 internal/vss/       clichés VSS (Windows) : API vssapi.dll sans writers, volumes, writers, espace des clichés ; correspondance des chemins (portable)

@@ -207,6 +207,9 @@ func Run(ctx context.Context, cfg *config.Config, p config.Prepare, d Deps) (ps 
 		err = runGPG(ctx, cfg, p, d, tmp, &ps, log)
 	case config.PrepareDocker:
 		err = runDocker(ctx, cfg, p, d, tmp, &ps, log, nil)
+	case config.PrepareSystem:
+		// Refusé par la validation ; jamais d'archive du système en clair.
+		err = errors.New("system : chiffrement par une préparation age obligatoire")
 	default:
 		err = fmt.Errorf("type %q non pris en charge par cette version de l'agent", p.Type)
 	}

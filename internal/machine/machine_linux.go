@@ -10,10 +10,8 @@ import (
 )
 
 func collect(m *state.Machine) {
-	if data, err := os.ReadFile("/etc/os-release"); err == nil {
-		m.OSName, m.OSBuild = linuxName(osRelease(data))
-	} else if data, err := os.ReadFile("/usr/lib/os-release"); err == nil {
-		m.OSName, m.OSBuild = linuxName(osRelease(data))
+	if rel := OSRelease(); len(rel) > 0 {
+		m.OSName, m.OSBuild = linuxName(rel)
 	}
 	var u unix.Utsname
 	if unix.Uname(&u) == nil {

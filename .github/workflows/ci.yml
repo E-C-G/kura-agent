@@ -347,6 +347,34 @@ jobs:
           set -o pipefail
           go test -count=1 -v -run 'TestMySQLRealExport' ./internal/prepare/ 2>&1 | tee test.log || { annotate test.log; exit 1; }
 
+  # Archive du système (préparation system) en root : propriétaires, ACL, capacités et point
+  # de montage, extraits par GNU tar avec la commande du README et comparés à l'origine.
+  systeme-linux:
+    name: ${{ matrix.image }} · archive du système
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['debian:12', 'ubuntu:24.04']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.mod
+
+      - name: Archive, extraction, comparaison
+        run: |
+          annotate() { tail -n 150 "$1" | sed ':a;N;$!ba;s/%/%25/g;s/\r//g;s/\n/%0A/g' | sed 's/^/::error title=go test::/'; }
+          set -o pipefail
+          mkdir -p "$RUNNER_TEMP/essai"
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/essai/prepare.test" ./internal/prepare/
+          # /travail : volume (ext4), les attributs étendus ne passent pas tous par overlayfs.
+          docker run --rm --privileged -v "$RUNNER_TEMP/essai:/essai:ro" -v /travail -e TMPDIR=/travail -e KURA_TEST_SYSTEM=1 -w /travail \
+            "${{ matrix.image }}" /essai/prepare.test -test.count=1 -test.v -test.run 'TestSystem' 2>&1 | tee "$RUNNER_TEMP/test.log" || { annotate "$RUNNER_TEMP/test.log"; exit 1; }
+          grep -q -- '--- PASS: TestSystemRealTar' "$RUNNER_TEMP/test.log" || { echo "::error::extraction par GNU tar non jouée"; exit 1; }
+
   # Préparation docker_volume contre le Docker Engine du runner (root) : gel d'un conteneur
   # qui écrit sans cesse, reprise après un agent tué, puis vraie base PostgreSQL écrite
   # pendant la sauvegarde, restaurée dans un volume neuf et redémarrée.

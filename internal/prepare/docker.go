@@ -69,11 +69,8 @@ func volumeArchive(name string) string { return name + ".tar.gz" }
 // archive au fil de l'eau (préparation age dont l'entrée est p).
 func runDocker(ctx context.Context, cfg *config.Config, p config.Prepare, d Deps, tmp string, ps *state.PrepareStatus, log *slog.Logger,
 	seal func(io.Writer) (io.WriteCloser, error)) error {
-	if d.LastSize > 0 {
-		need := MinFree + uint64(d.LastSize)/5*6
-		if free, err := d.FreeSpace(d.StagingDir); err == nil && free < need {
-			return &lowSpaceError{free: free, need: need, hint: fmt.Sprintf("dernières archives %s, plus 20 %%, plus %s de réserve", humanSize(uint64(d.LastSize)), humanSize(MinFree))}
-		}
+	if err := checkLastSize(d); err != nil {
+		return err
 	}
 	type vol struct{ name, dir string }
 	var vols []vol
@@ -208,6 +205,18 @@ func runDocker(ctx context.Context, cfg *config.Config, p config.Prepare, d Deps
 	}
 	if len(notes) > 0 {
 		ps.Result, ps.Message = state.ResultWarning, strings.Join(notes, " ; ")
+	}
+	return nil
+}
+
+// checkLastSize : l'espace libre dépasse de 20 % les dernières archives, réserve comprise.
+func checkLastSize(d Deps) error {
+	if d.LastSize <= 0 {
+		return nil
+	}
+	need := MinFree + uint64(d.LastSize)/5*6
+	if free, err := d.FreeSpace(d.StagingDir); err == nil && free < need {
+		return &lowSpaceError{free: free, need: need, hint: fmt.Sprintf("dernières archives %s, plus 20 %%, plus %s de réserve", humanSize(uint64(d.LastSize)), humanSize(MinFree))}
 	}
 	return nil
 }
@@ -416,15 +425,35 @@ func globRegexp(p string) string {
 type tarStats struct {
 	entries, links, skipped int
 	bytes                   int64
-	changed                 []string
+	changed                 []string // modifiés ou disparus pendant la lecture
+	mounts                  []string // points de montage non traversés (system)
 }
+
+// entryError : lecture d'une entrée impossible ; le chemin reste à part, pour les bilans
+// qui ne doivent pas le citer.
+type entryError struct {
+	rel string
+	err error
+}
+
+func (e *entryError) Error() string { return e.rel + " : " + e.err.Error() }
+func (e *entryError) Unwrap() error { return e.err }
 
 // writeVolume écrit l'archive du dossier dir dans path (tar, gzip rapide, puis seal).
 func writeVolume(ctx context.Context, dir string, excluded func(string, bool) bool, path string,
-	seal func(io.Writer) (io.WriteCloser, error)) (tarStats, error) {
+	seal func(io.Writer) (io.WriteCloser, error)) (st tarStats, err error) {
+	err = writeTarGz(path, seal, func(tw *tar.Writer) (err error) {
+		st, err = tarTree(ctx, dir, excluded, tw)
+		return err
+	})
+	return st, err
+}
+
+// writeTarGz écrit dans path l'archive que fill remplit (gzip rapide, puis seal).
+func writeTarGz(path string, seal func(io.Writer) (io.WriteCloser, error), fill func(*tar.Writer) error) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
-		return tarStats{}, err
+		return err
 	}
 	var out io.WriteCloser = f
 	closers := []io.Closer{}
@@ -432,24 +461,23 @@ func writeVolume(ctx context.Context, dir string, excluded func(string, bool) bo
 		w, err := seal(f)
 		if err != nil {
 			f.Close()
-			return tarStats{}, err
+			return err
 		}
 		out = w
 		closers = append(closers, w)
 	}
 	gz, _ := gzip.NewWriterLevel(out, gzip.BestSpeed)
 	tw := tar.NewWriter(gz)
-	st, err := tarTree(ctx, dir, excluded, tw)
-	errs := []error{err, tw.Close(), gz.Close()}
+	errs := []error{fill(tw), tw.Close(), gz.Close()}
 	for _, c := range closers {
 		errs = append(errs, c.Close())
 	}
 	errs = append(errs, f.Close())
 	if err := errors.Join(errs...); err != nil {
 		os.Remove(path)
-		return st, err
+		return err
 	}
-	return st, nil
+	return nil
 }
 
 // verifyTarGz relit toute l'archive (sommes gzip, en-têtes tar, données) et renvoie le
