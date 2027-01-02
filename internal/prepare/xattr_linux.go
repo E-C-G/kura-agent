@@ -10,6 +10,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// FileXattrs lit les attributs étendus gardés par l'archive sur un fichier ouvert.
+func FileXattrs(f *os.File) (map[string]string, error) { return fileXattrs(f) }
+
 // fileXattrs lit sur le descripteur les attributs étendus gardés par l'archive du système.
 func fileXattrs(f *os.File) (map[string]string, error) {
 	fd := int(f.Fd())

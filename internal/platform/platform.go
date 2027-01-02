@@ -14,7 +14,7 @@
 //	fermeture d'applications      procs (pré-tâches)              oui       non (à venir)
 //	export SQL Server             prepare (db_export sqlserver)   oui       non (à venir)
 //	volumes Docker                prepare (docker_volume)         non       Linux
-//	mode système                  prepare (system)                non       Linux (Windows : EVO-27)
+//	mode système                  prepare (system), sysrestore    non       Linux (Windows : EVO-27)
 //	test de restauration          verify                          oui       oui (SQL Server : Windows, comme l'export)
 //	certificat de PRA             certificate, pkg/pra            oui       oui
 //	clichés VSS                   vss, runner (vss.enabled)       oui       non (EVO-26 : LVM, btrfs, ZFS)

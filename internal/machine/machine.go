@@ -62,14 +62,14 @@ func tzFromZoneinfoPath(p string) string {
 func OSRelease() map[string]string {
 	for _, p := range []string{"/etc/os-release", "/usr/lib/os-release"} {
 		if data, err := os.ReadFile(p); err == nil {
-			return osRelease(data)
+			return ParseOSRelease(data)
 		}
 	}
 	return nil
 }
 
-// osRelease lit /etc/os-release (format clé=valeur, valeurs éventuellement entre guillemets).
-func osRelease(data []byte) map[string]string {
+// ParseOSRelease lit /etc/os-release (format clé=valeur, valeurs éventuellement entre guillemets).
+func ParseOSRelease(data []byte) map[string]string {
 	out := map[string]string{}
 	sc := bufio.NewScanner(bytes.NewReader(data))
 	for sc.Scan() {

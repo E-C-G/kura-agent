@@ -375,6 +375,26 @@ jobs:
             "${{ matrix.image }}" /essai/prepare.test -test.count=1 -test.v -test.run 'TestSystem' 2>&1 | tee "$RUNNER_TEMP/test.log" || { annotate "$RUNNER_TEMP/test.log"; exit 1; }
           grep -q -- '--- PASS: TestSystemRealTar' "$RUNNER_TEMP/test.log" || { echo "::error::extraction par GNU tar non jouée"; exit 1; }
 
+      # Une machine est sauvegardée dans un conteneur, puis remontée par restore --system dans
+      # un second, neuf, où les comptes ont d'autres numéros : dans une racine à part, puis
+      # en place. Droits, ACL, capacités et liens comparés, sshd, sudo et cron essayés.
+      - name: Restauration complète sur une machine neuve
+        run: |
+          annotate() { tail -n 150 "$1" | sed ':a;N;$!ba;s/%/%25/g;s/\r//g;s/\n/%0A/g' | sed 's/^/::error title=go test::/'; }
+          set -o pipefail
+          docker build -q -t kura/machine:test - <<'EOF'
+          FROM ${{ matrix.image }}
+          RUN apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends openssh-server sudo acl libcap2-bin cron
+          EOF
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/essai/agent.test" ./cmd/kura-agent
+          docker volume create echange
+          for phase in save restore; do
+            docker run --rm --privileged --hostname "srv-$phase" -v "$RUNNER_TEMP/essai:/essai:ro" -v echange:/echange -v /travail -e TMPDIR=/travail \
+              -e "KURA_TEST_SYSTEM=$phase" -w /travail kura/machine:test /essai/agent.test -test.count=1 -test.v -test.run TestSystemRealRestore 2>&1 \
+              | tee "$RUNNER_TEMP/test.log" || { annotate "$RUNNER_TEMP/test.log"; exit 1; }
+            grep -q -- '--- PASS: TestSystemRealRestore' "$RUNNER_TEMP/test.log" || { echo "::error::restauration complète non jouée ($phase)"; exit 1; }
+          done
+
   # Préparation docker_volume contre le Docker Engine du runner (root) : gel d'un conteneur
   # qui écrit sans cesse, reprise après un agent tué, puis vraie base PostgreSQL écrite
   # pendant la sauvegarde, restaurée dans un volume neuf et redémarrée.

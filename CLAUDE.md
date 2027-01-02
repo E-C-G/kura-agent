@@ -52,6 +52,8 @@ le code `*_windows.go` ne se teste pas ici.
 - `internal/prepare/` : préparations (outils vérifiés, zone `staging`, zip, `db_export`,
   `docker_volume`, `system`, gpg, age). `internal/docker/` : API Docker Engine par socket Unix.
 - `internal/restore/` : versions du bucket (SDK AWS), état à une date, écriture confinée.
+- `internal/sysrestore/` : `restore --system` (Linux) : archive du système lue en entier à blanc puis
+  extraite, propriétaires par nom, ACL, manifeste des droits. Commande : `cmd/kura-agent/restore_system_linux.go`.
 - `internal/verify/` : test de restauration (`kura-agent verify`, EVO-04) : échantillon relu
   depuis le bucket, ETag, source, contrôles des préparations, `verify.json`, `verifications.jsonl`.
 - `internal/certificate/` : certificat de PRA (EVO-22) : RPO tiré de `internal/history`, RTO,
@@ -97,6 +99,11 @@ le code `*_windows.go` ne se teste pas ici.
   age, au fil de la lecture (`TestSystemValidation`, `TestSystemArchive`) ; coffre et dossiers de
   l'agent exclus quoi que dise `paths` (`TestSystemExclusions`) ; aucun chemin d'une entrée dans le
   bilan (`TestSystemUnreadable`, `TestSystemRightsUnreadable`).
+- **Restauration du système** (EVO-24) : rien n'est écrit avant d'avoir relu toute l'archive et le
+  manifeste (`TestArchiveRefused`, `TestManifest`) ; aucun lien suivi, chaque dossier ouvert depuis son
+  parent (`TestExtractNeverFollowsLinks`) ; un fichier remplacé est toujours gardé en `.kura-avant`, jamais
+  écrasé (`TestExtract`) ; nom de la machine retapé même avec `--yes` (`TestRestoreSystemRefusals`) ; clé
+  privée age jamais écrite, copies téléchargées toujours chiffrées (`TestRestoreSystemInPlace`).
 - **Garde-fou.** Source absente = erreur, jamais une suppression
   (`TestMissingSourceIsAnErrorNotADeletion`) ; revérifié avant chaque nouvelle tentative ;
   `--force-deletes` ne force jamais une source vide (`internal/runner/runner_test.go`).
@@ -157,7 +164,8 @@ Essais contre de vrais services, sautés sans leurs variables (lancés par la CI
 `TestMySQLRealExport`), `KURA_TEST_SQLCMD`/`KURA_TEST_SQL_INSTANCE` (Windows,
 `TestSQLServerRealExport`), `KURA_TEST_GPG`, `KURA_TEST_AGE` (`TestGPGRealEncrypt`,
 `TestAgeRealDecrypt`), `KURA_DOCKER_TEST=1` en root avec `KURA_DOCKER_WRITER` et `KURA_DOCKER_PG`
-(`TestDockerReal*`), `KURA_TEST_SYSTEM=1` en root (`TestSystemRealTar`). `realZip` et `needSystemdAnalyze` échouent au lieu de sauter quand `CI` est défini.
+(`TestDockerReal*`), `KURA_TEST_SYSTEM=1` en root (`TestSystemRealTar`),
+`KURA_TEST_SYSTEM=save` puis `restore` dans deux conteneurs jetables (`TestSystemRealRestore`). `realZip` et `needSystemdAnalyze` échouent au lieu de sauter quand `CI` est défini.
 
 ## Conventions
 

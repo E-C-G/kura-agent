@@ -31,6 +31,30 @@ type RestoreInfo struct {
 	Started  time.Time  `json:"started_at"`
 	Ended    time.Time  `json:"ended_at"`
 	Message  string     `json:"message,omitempty"`
+	// System : restore --system, l'archive du système et les droits ; nil sinon.
+	System *RestoreSystem `json:"system,omitempty"`
+}
+
+// RestoreSystem : restauration de l'archive du système. Des nombres seulement, jamais un
+// chemin ni un nom tirés de l'archive. Files compte les fichiers, dossiers et liens créés
+// ou remplacés.
+type RestoreSystem struct {
+	ArchivedAt time.Time `json:"archived_at"` // date de l'archive
+	Entries    int       `json:"entries"`     // entrées de l'archive
+	Created    int       `json:"created"`
+	Replaced   int       `json:"replaced"` // l'actuel gardé à côté (.kura-avant)
+	Rights     int       `json:"rights"`   // droits seuls remis
+	Same       int       `json:"same"`     // déjà identiques
+	Kept       int       `json:"kept"`     // laissés : identité, comptes de la machine
+	// Accounts : comptes et groupes absents de la machine ; Stripped : bits setuid ou
+	// setgid retirés pour cette raison.
+	Accounts int `json:"accounts"`
+	Stripped int `json:"stripped"`
+	// Manifest : entrées du manifeste des droits ; ManifestApplied : droits remis, dossiers
+	// et liens recréés ; ManifestMissing : fichiers absents, non restaurés.
+	Manifest        int `json:"manifest"`
+	ManifestApplied int `json:"manifest_applied"`
+	ManifestMissing int `json:"manifest_missing"`
 }
 
 // RestorePayload : message envoyé au webhook après une restauration.
