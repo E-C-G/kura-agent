@@ -114,6 +114,9 @@ func Weakenings(old, cur *config.Config) []string {
 			if gone := newItems(now, was); len(gone) > 0 {
 				add("dossiers retirés de la préparation %s (%s)", p.ID, strings.Join(gone, ", "))
 			}
+			if gone := newItems(p.Manifest, o.Manifest); len(gone) > 0 {
+				add("droits de dossiers retirés de la préparation %s (%s)", p.ID, strings.Join(gone, ", "))
+			}
 			if extra := newItems(o.Exclude, p.Exclude); len(extra) > 0 {
 				add("exclusions ajoutées à la préparation %s (%s)", p.ID, strings.Join(extra, ", "))
 			}

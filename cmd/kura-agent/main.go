@@ -876,6 +876,9 @@ func printSummary(w io.Writer, st *state.Status) {
 			if s.Mounts > 0 {
 				fmt.Fprintf(w, ", %d point(s) de montage non traversé(s)", s.Mounts)
 			}
+			if s.Manifest > 0 {
+				fmt.Fprintf(w, " ; droits de %d entrées relevés", s.Manifest)
+			}
 		}
 		if len(p.Paused) > 0 {
 			fmt.Fprintf(w, "\n             gelés %.0f s : %s", p.PauseS, strings.Join(p.Paused, ", "))

@@ -48,13 +48,64 @@ func validateSystem(pr Prepare, f string, opt ValidateOptions, add func(field, f
 	if pr.Source != "" || pr.Engine != "" || pr.Host != "" || pr.Port != 0 || pr.Socket != "" || pr.Instance != "" ||
 		pr.User != "" || pr.Password != "" || len(pr.Databases) > 0 || pr.Verify || pr.Level != "" || pr.OnLocked != "" ||
 		pr.Input != "" || len(pr.Recipients) > 0 {
-		add(f, "system prend paths, exclude et timeout ; les autres clés n'y ont pas cours")
+		add(f, "system prend paths, manifest, exclude et timeout ; les autres clés n'y ont pas cours")
 	}
 	if pr.DependsOnPreTask != "" {
 		add(f+".depends_on_pre_task", "sans objet pour system")
 	}
-	for i, p := range pr.Paths {
-		pf := fmt.Sprintf("%s.paths[%d]", f, i)
+	validateSystemDirs(pr.Paths, f+".paths", opt, add)
+	validateSystemDirs(pr.Manifest, f+".manifest", opt, add)
+	archived, _ := pr.SystemPaths()
+	for i, m := range pr.Manifest {
+		for _, p := range archived {
+			if under(m, p) || under(p, m) {
+				add(fmt.Sprintf("%s.manifest[%d]", f, i), "%q recouvre %q, déjà dans l'archive avec ses droits", m, p)
+			}
+		}
+	}
+	for i, e := range pr.Exclude {
+		ef := fmt.Sprintf("%s.exclude[%d]", f, i)
+		switch {
+		case strings.Trim(e, "*/") == "":
+			add(ef, "%q : motif vide, ou qui exclurait tout", e)
+		case !strings.HasPrefix(e, "/") && !strings.HasPrefix(e, "*"):
+			add(ef, "%q : chemin absolu (/opt/app/cache) ou motif commençant par * attendu, sinon rien n'est exclu", e)
+		}
+	}
+}
+
+// validateManifests : chaque dossier de manifest est envoyé par un job ordinaire, sinon
+// ses droits ne serviraient à rien.
+func (c *Config) validateManifests(add func(field, format string, a ...any)) {
+	var sources []string
+	for _, j := range c.Jobs {
+		if j.Unavailable != "" {
+			return // source inconnue sur cette machine : rien à comparer
+		}
+		if j.Prepare == "" && j.Source != "" {
+			sources = append(sources, path.Clean(j.Source))
+		}
+	}
+	for i, pr := range c.Prepare {
+		if pr.Type != PrepareSystem {
+			continue
+		}
+		for k, m := range pr.Manifest {
+			sent := false
+			for _, s := range sources {
+				sent = sent || under(m, s)
+			}
+			if !sent {
+				add(fmt.Sprintf("prepare[%d].manifest[%d]", i, k), "%q : aucun job n'envoie ce dossier, ses droits seuls ne serviraient à rien", m)
+			}
+		}
+	}
+}
+
+// validateSystemDirs vérifie une liste de dossiers absolus (paths, manifest).
+func validateSystemDirs(list []string, field string, opt ValidateOptions, add func(field, format string, a ...any)) {
+	for i, p := range list {
+		pf := fmt.Sprintf("%s[%d]", field, i)
 		if !strings.HasPrefix(p, "/") || path.Clean(p) != p || p == "/" {
 			add(pf, "%q : chemin absolu d'un dossier attendu, sans « .. » ni barre finale, autre que /", p)
 			continue
@@ -72,9 +123,9 @@ func validateSystem(pr Prepare, f string, opt ValidateOptions, add func(field, f
 				bad = true
 			}
 		}
-		for k, o := range pr.Paths[:i] {
+		for k, o := range list[:i] {
 			if under(p, o) || under(o, p) {
-				add(pf, "%q recouvre paths[%d] (%q)", p, k, o)
+				add(pf, "%q recouvre l'entrée %d (%q)", p, k+1, o)
 				bad = true
 			}
 		}
@@ -85,15 +136,6 @@ func validateSystem(pr Prepare, f string, opt ValidateOptions, add func(field, f
 			case !fi.IsDir():
 				add(pf, "%q n'est pas un dossier (lien refusé : indiquer le dossier réel)", p)
 			}
-		}
-	}
-	for i, e := range pr.Exclude {
-		ef := fmt.Sprintf("%s.exclude[%d]", f, i)
-		switch {
-		case strings.Trim(e, "*/") == "":
-			add(ef, "%q : motif vide, ou qui exclurait tout", e)
-		case !strings.HasPrefix(e, "/") && !strings.HasPrefix(e, "*"):
-			add(ef, "%q : chemin absolu (/opt/app/cache) ou motif commençant par * attendu, sinon rien n'est exclu", e)
 		}
 	}
 }

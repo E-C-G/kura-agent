@@ -60,14 +60,18 @@ func TestSystemValidation(t *testing.T) {
 		{"relatif", typ, with("paths: [etc]"), "prepare[0].paths[0]"},
 		{"racine", typ, with("paths: [/]"), "autre que /"},
 		{"..", typ, with("paths: [/etc/../root]"), "prepare[0].paths[0]"},
-		{"recouvrement", typ, with("paths: [/etc, /etc/ssh]"), "recouvre paths[0]"},
+		{"recouvrement", typ, with("paths: [/etc, /etc/ssh]"), "recouvre l'entrée 1"},
 		{"noyau", typ, with("paths: [/proc/sys]"), "système de fichiers du noyau"},
 		{"coffre", typ, with("paths: [/etc/credstore.encrypted]"), "jamais archivé"},
 		{"agent", typ, with("paths: [/var/lib/kura/staging]"), "jamais archivé"},
 		{"exclusion relative", typ, with(`exclude: ["opt/cache"]`), "prepare[0].exclude[0]"},
 		{"exclusion de tout", typ, with(`exclude: ["/**"]`), "exclurait tout"},
-		{"clé d'un autre type", typ, with("source: /etc"), "system prend paths, exclude et timeout"},
-		{"paths ailleurs", "    input: systeme\n", "    input: systeme\n    paths: [/etc]\n", "réservé à system"},
+		{"clé d'un autre type", typ, with("source: /etc"), "system prend paths, manifest, exclude et timeout"},
+		{"manifeste sans job", typ, with("manifest: [/srv]"), "prepare[0].manifest[0]"},
+		{"manifeste déjà archivé", typ, with("manifest: [/opt/appli]"), "déjà dans l'archive"},
+		{"manifeste relatif", typ, with("manifest: [home]"), "prepare[0].manifest[0]"},
+		{"manifest ailleurs", "    input: systeme\n", "    input: systeme\n    manifest: [/home]\n", "réservés à system"},
+		{"paths ailleurs", "    input: systeme\n", "    input: systeme\n    paths: [/etc]\n", "réservés à system"},
 	}
 	for _, c := range cases {
 		yaml := strings.Replace(withSystem, c.from, c.to, 1)
@@ -76,6 +80,14 @@ func TestSystemValidation(t *testing.T) {
 		}
 		if err := parseWith(t, yaml, LoadOptions{}); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s : %q attendu, reçu %v", c.name, c.want, err)
+		}
+	}
+	// Manifeste : dossier d'un job, ou dossier qu'un job contient.
+	for _, src := range []string{"/home", "/home/", "/"} {
+		yaml := strings.Replace(withSystem, typ, with("manifest: [/home]"), 1) +
+			"  - id: home\n    source: " + src + "\n    destination: HOME\n"
+		if err := parseWith(t, yaml, LoadOptions{}); err != nil {
+			t.Errorf("manifest de /home envoyé par %s : %v", src, err)
 		}
 	}
 	// Sans préparation age, même si aucun job ne prend la version en clair.

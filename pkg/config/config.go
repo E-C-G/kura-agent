@@ -267,6 +267,9 @@ type Prepare struct {
 	// system (Linux) : dossiers du système archivés d'un bloc (EVO-24) ; vide :
 	// SystemDefaultPaths (voir SystemPaths). Exclude s'ajoute à SystemExclusions.
 	Paths []string `yaml:"paths"`
+	// Manifest : dossiers envoyés par un job ordinaire (/home, /srv) dont les droits,
+	// perdus par la synchronisation, sont relevés à côté de l'archive.
+	Manifest []string `yaml:"manifest"`
 
 	// Unavailable : la source ne se résout pas sur cette machine (compte supprimé) ; la
 	// préparation échoue avec ce message, les autres continuent. Rempli par Expand.

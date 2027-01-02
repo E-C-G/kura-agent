@@ -34,7 +34,7 @@ Console d'administration associée : [E-C-G/kura-ctl](https://github.com/E-C-G/k
 | 18 | Clichés VSS sous Windows (EVO-06) : section `vss`, sources des jobs lues dans un cliché sans writers pris juste avant la synchronisation (second jeu après la pré-tâche), chemins d'origine dans tout ce qui s'affiche, lecture directe et avertissement si le cliché est impossible, `snapshot` au bilan et schéma 4 du webhook, `kura-agent vss test`, contrôles de `validate` (lot 1) ; préparations `zip`, `gpg` et `age` lues dans le même jeu que les jobs (lot 2) ; modèle Windows et page du poste dans la console kura-ctl (lot 3) | lots 1 et 2 **faits** |
 | 19 | Canal de mise à jour (EVO-42) : `update.channel` (`stable`, `beta`, `pre-release`), versions `-alpha.N`, `-beta.N`, `-rc.N`, `self-update --channel`, canal affiché par `status` et l'icône, publication des préversions et correctif stable depuis `release/X.Y` (lot 1) ; `self-update --to-stable`, configuration relue par la version visée avant une descente ou un `--rollback` (lot 2) ; choix du canal dans la console kura-ctl (lot 3) | lots 1 et 2 **faits** |
 | 20 | Mise en veille pendant une sauvegarde : veille automatique bloquée pendant `run` sous Windows, reprise au réveil sans perdre de tentative, veille signalée au bilan | **fait** |
-| 21 | Mode système Linux (EVO-24) : préparation `system`, archive de `/etc`, `/root`, `/usr/local`, `/opt` et `/var/spool/cron` avec propriétaires, droits, ACL, attributs et liens, toujours chiffrée par age, `system.json`, schéma 5 du webhook (lot 1) ; manifeste des droits de `/home` et `/srv` (lot 2) ; `restore --system` guidé (lot 3) ; modèle Linux et fiche de restauration dans la console kura-ctl (lot 4) | lot 1 **fait** |
+| 21 | Mode système Linux (EVO-24) : préparation `system`, archive de `/etc`, `/root`, `/usr/local`, `/opt` et `/var/spool/cron` avec propriétaires, droits, ACL, attributs et liens, toujours chiffrée par age, `system.json`, schéma 5 du webhook (lot 1) ; manifeste des droits de `/home` et `/srv` (lot 2) ; `restore --system` guidé (lot 3) ; modèle Linux et fiche de restauration dans la console kura-ctl (lot 4) | lots 1 et 2 **faits** |
 
 Commandes disponibles : `run`, `validate`, `status`, `history`, `credentials`, `import`, `install`, `config`,
 `uninstall`, `suspend`, `tray`, `self-update`, `restore`, `verify`, `certificate`, `vss`, `version`.
@@ -704,8 +704,8 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
       "databases": ["compta"] },
     { "id": "volumes", "type": "docker_volume", "result": "ok", "files": 2, "size": 7340032, "duration_s": 198.6,
       "pause_s": 12.4, "paused": ["app-db-1"], "volumes": [{ "name": "app_pgdata", "size": 7340032, "entries": 1532 }] },
-    { "id": "systeme-chiffre", "type": "age", "result": "ok", "files": 2, "size": 48234496, "duration_s": 21.7,
-      "system": { "entries": 3412, "size": 157286400, "changed": 0, "accounts": 9, "mounts": 0 } }
+    { "id": "systeme-chiffre", "type": "age", "result": "ok", "files": 3, "size": 48234496, "duration_s": 21.7,
+      "system": { "entries": 3412, "size": 157286400, "changed": 0, "accounts": 9, "mounts": 0, "manifest": 48210, "unreadable": 0 } }
   ],
   "jobs": [
     { "id": "data", "result": "ok", "uploaded": 214, "deleted": 3, "exit_code": 0,
@@ -788,7 +788,8 @@ L'agent envoie en `POST` un bilan JSON à la fin de chaque exécution réelle :
 - **Schéma 5** (agent 0.32 et suivants) : `schema` vaut 5 ; ajoute `prepares[].system` pour une
   [archive du système](#mode-système-system-linux) : `entries` (fichiers, dossiers et liens), `size`
   (octets lus, avant compression), `changed` (fichiers modifiés ou disparus pendant la lecture),
-  `accounts` (comptes propriétaires distincts), `mounts` (points de montage non traversés). Des
+  `accounts` (comptes propriétaires distincts), `mounts` (points de montage non traversés),
+  `manifest` (entrées du manifeste des droits), `unreadable` (celles dont les droits sont illisibles). Des
   nombres seulement, jamais un chemin ni un nom de compte. Absent sans préparation `system`.
 - **Confidentialité.** Le bilan part chez un tiers et se limite au suivi : nom de la machine,
   système et version, architecture, date de démarrage, lettres de lecteur ou points de montage,
@@ -1624,6 +1625,7 @@ prepare:
     type: system
     # paths: [/etc, /root, /usr/local, /opt, /var/spool/cron]   # valeurs par défaut
     # exclude: ["/opt/*/tmp/**"]           # en plus des exclusions par défaut
+    manifest: [/home, /srv]                # droits des dossiers envoyés par un job ordinaire
     # timeout: 1h
   - id: systeme-chiffre
     type: age                              # obligatoire
@@ -1634,6 +1636,12 @@ jobs:
     source: "${STAGING:systeme-chiffre}"
     destination: SYSTEME
     every: 24h                             # une archive par jour
+  - id: home
+    source: /home
+    destination: HOME
+  - id: srv
+    source: /srv
+    destination: SRV
 ```
 
 - **Chiffrement obligatoire.** L'archive contient `/etc/shadow`, les clés SSH de la machine, `/root` et
@@ -1659,12 +1667,21 @@ jobs:
   dossiers de l'agent (`/etc/kura`, `/var/lib/kura`, `/var/log/kura`), reconnus aussi à leur identité
   de fichier, et les caches (`/root/.cache`, `**/__pycache__`, `/opt/**/cache`). Dans `exclude`, des
   chemins absolus ou des motifs qui commencent par `*` ; `*` prend n'importe quoi, `/` compris.
+- **Manifeste des droits** (`manifest`). `/home` et `/srv`, souvent volumineux, partent par un job
+  ordinaire : l'envoi reste incrémental et chaque fichier se restaure seul, mais les droits sont perdus.
+  `rights.jsonl.gz.age`, à côté de l'archive, les garde : une ligne JSON par dossier (vide compris),
+  fichier et lien symbolique, avec chemin, type, propriétaire et groupe (numéros et noms), mode, ACL,
+  attributs `security.*`, cible des liens et numéro commun des liens physiques. Le contenu des fichiers
+  n'y est pas ; leurs noms y sont, d'où le chiffrement. Chaque dossier doit être envoyé par un job (lui
+  ou un dossier qui le contient), sinon la configuration est refusée. Les points de montage sont
+  traversés, comme par la synchronisation ; `exclude` s'applique aussi. Un dossier absent ou une entrée
+  illisible donne un avertissement, sans empêcher l'archive de partir.
 - **Machine en marche.** Un fichier modifié, remplacé ou effacé pendant la lecture donne un
   avertissement au bilan (nombre seulement ; noms dans `run.log` et `system.json`). Un fichier ou un
   dossier illisible fait échouer la préparation : rien n'est envoyé.
 - **Espace disque** : en plus de la réserve de 2 Go, l'espace libre doit dépasser de 20 % la taille de
   la dernière archive chiffrée.
-- **Test de restauration.** L'agent n'a pas la clé privée : `verify` contrôle la structure des deux
+- **Test de restauration.** L'agent n'a pas la clé privée : `verify` contrôle la structure des
   fichiers chiffrés et leur présence, pas le contenu de l'archive.
 - **Restaurer à la main**, sur une machine installée avec la même distribution, en root, dans un
   dossier à part d'abord :
@@ -2338,7 +2355,7 @@ internal/paths/     emplacements sur disque
 internal/safefile/  écritures dans les dossiers de l'agent sans jamais suivre un lien (temporaire exclusif renommé, ajout refusé sur un lien ou le fichier d'un autre compte)
 internal/secdir/    dossiers réservés : ACL et refus des points de reparse (Windows), refus d'un lien et d'un autre propriétaire (Linux, macOS)
 internal/selfupdate/ nouvelles versions : releases GitHub, canal du poste, attestation de release vérifiée (sigstore-go)
-internal/prepare/   préparations : outils vérifiés (droits, version), zone de préparation, archive zip, exports, volumes Docker, archive du système (system.go, tar_unix.go), chiffrement
+internal/prepare/   préparations : outils vérifiés (droits, version), zone de préparation, archive zip, exports, volumes Docker, archive du système (system.go, tar_unix.go), manifeste des droits (rights_unix.go), chiffrement
 internal/restore/   restauration : chemin → clé, versions du bucket (SDK AWS), état à une date, écriture confinée
 internal/verify/    test de restauration : inventaire, échantillon, téléchargement, ETag, source, contrôles des préparations, verify.json
 internal/vss/       clichés VSS (Windows) : API vssapi.dll sans writers, volumes, writers, espace des clichés ; correspondance des chemins (portable)

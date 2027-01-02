@@ -569,6 +569,10 @@ func TestSystemInfoRequired(t *testing.T) {
 	if res := b.run(t, Options{}); res.Result != ResultOK || res.Prepares[0].Check != CheckStructureOnly {
 		t.Fatalf("complet : %s %+v", res.Result, res.Prepares)
 	}
+	b.cfg.Prepare[0].Manifest = []string{"/home"}
+	if res := b.run(t, Options{}); res.Result != ResultFailed || !strings.Contains(res.Prepares[0].Message, "rights.jsonl.gz.age absent") {
+		t.Fatalf("sans manifeste : %s %+v", res.Result, res.Prepares)
+	}
 }
 
 // Le bilan et verify_finished ne portent ni chemin, ni nom de fichier, ni secret.

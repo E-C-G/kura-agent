@@ -249,8 +249,8 @@ func (c *Config) Validate(opt ValidateOptions) error {
 		if pr.Type != PrepareDocker && (len(pr.Volumes) > 0 || pr.Pause != nil || pr.MaxPause.Duration != 0 || pr.DataRoot != "") {
 			add(f, "volumes, pause, max_pause et data_root sont réservés à docker_volume")
 		}
-		if pr.Type != PrepareSystem && len(pr.Paths) > 0 {
-			add(f+".paths", "réservé à system")
+		if pr.Type != PrepareSystem && (len(pr.Paths) > 0 || len(pr.Manifest) > 0) {
+			add(f, "paths et manifest sont réservés à system")
 		}
 	}
 	for i, pr := range c.Prepare {
@@ -362,6 +362,8 @@ func (c *Config) Validate(opt ValidateOptions) error {
 		}
 		c.validateFrequency(f, j, add)
 	}
+
+	c.validateManifests(add)
 
 	// Une préparation chiffrée sert par son chiffrement.
 	for i := len(c.Prepare) - 1; i >= 0; i-- {
