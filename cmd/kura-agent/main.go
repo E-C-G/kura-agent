@@ -30,6 +30,7 @@ import (
 	"github.com/E-C-G/kura-agent/internal/machine"
 	"github.com/E-C-G/kura-agent/internal/paths"
 	"github.com/E-C-G/kura-agent/internal/platform"
+	"github.com/E-C-G/kura-agent/internal/power"
 	"github.com/E-C-G/kura-agent/internal/prepare"
 	"github.com/E-C-G/kura-agent/internal/procs"
 	"github.com/E-C-G/kura-agent/internal/report"
@@ -279,6 +280,11 @@ func cmdRun(args []string) int {
 		return runner.ExitError
 	}
 	defer release()
+	// Pas de mise en veille automatique avant la fin : sauvegarde, bilan, test de restauration.
+	allowSleep, awakeErr := power.KeepAwake("Sauvegarde Kura en cours")
+	defer allowSleep()
+	sleepWatch := power.StartWatch()
+	defer sleepWatch.Stop()
 	recoverInterruptedUpdate()
 	// Copies d'un test de restauration interrompu (arrêt brutal) : jamais gardées.
 	if err := verify.Clean(paths.VerifyDir()); err != nil {
@@ -355,6 +361,9 @@ func cmdRun(args []string) int {
 	// Configuration installée modifiée hors de Kura depuis la dernière fois (EVO-31) :
 	// signalée avant la sauvegarde, et reprise dans les avertissements du bilan.
 	var warnings []string
+	if awakeErr != nil {
+		warnings = append(warnings, "mise en veille non bloquée pendant la sauvegarde : "+awakeErr.Error())
+	}
 	if !*dryRun && samePath(*cfgPath, paths.ConfigFile()) {
 		if w := checkOutsideChange(*cfgPath, cfg); w != "" {
 			warnings = append(warnings, w)
@@ -384,6 +393,7 @@ func cmdRun(args []string) int {
 		LockedFile:  paths.LockedFile(),
 		SuspendFile: paths.SuspendFile(),
 		Machine:     machine.Collect(awsLine),
+		Asleep:      sleepWatch.Asleep,
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)

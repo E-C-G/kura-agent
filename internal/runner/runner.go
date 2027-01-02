@@ -25,6 +25,7 @@ import (
 	"github.com/E-C-G/kura-agent/internal/execx"
 	"github.com/E-C-G/kura-agent/internal/guard"
 	"github.com/E-C-G/kura-agent/internal/ipc"
+	"github.com/E-C-G/kura-agent/internal/power"
 	"github.com/E-C-G/kura-agent/internal/prepare"
 	"github.com/E-C-G/kura-agent/internal/procs"
 	"github.com/E-C-G/kura-agent/internal/report"
@@ -127,6 +128,10 @@ type Deps struct {
 	Snapshots vss.Snapshotter
 	VolumeOf  func(path string) (vss.Volume, error)
 
+	// Asleep : veilles de la machine depuis le début de l'exécution et leur durée totale
+	// (power.Watch) ; nil : aucune.
+	Asleep func() (count int, total time.Duration)
+
 	Now        func() time.Time                                 // défaut : time.Now
 	Sleep      func(ctx context.Context, d time.Duration) error // défaut : attente annulable
 	Retries    int                                              // nouvelles tentatives ; défaut 2
@@ -158,6 +163,9 @@ func (d *Deps) defaults() {
 	}
 	if d.RetryDelay == 0 {
 		d.RetryDelay = 5 * time.Minute
+	}
+	if d.Asleep == nil {
+		d.Asleep = func() (int, time.Duration) { return 0, 0 }
 	}
 	if d.EnsureStaging == nil {
 		d.EnsureStaging = prepare.EnsureStaging
@@ -408,6 +416,10 @@ func Run(ctx context.Context, cfg *config.Config, opt Options, d Deps) (state.St
 	r.schedule(end)
 	r.st.Machine = d.Machine
 	r.disks()
+	if msg := power.Message(d.Asleep()); msg != "" {
+		r.st.Warnings = append(r.st.Warnings, msg)
+		log.Warn(msg)
+	}
 	r.st.Warnings = append(r.st.Warnings, opt.Warnings...)
 	if !opt.DryRun {
 		// Dernière réussite et dernier résultat par job : seuls les jobs réellement
@@ -1197,6 +1209,7 @@ func (r *run) job(ctx context.Context, j config.Job, preOK map[string]bool) (js 
 	// a pu être démonté ou vidé, et --delete le propagerait au bucket.
 	var last *awscli.Counts // dernière synchronisation menée à son terme (locked_files)
 	defer func() { r.trackLocked(ctx, j, last, &js, log) }()
+	retries := r.retryBudget()
 	for attempt := 0; ; attempt++ {
 		_, jr, ok := r.timedPreflight(ctx, j, jobLog, log, &js)
 		if !ok {
@@ -1261,7 +1274,7 @@ func (r *run) job(ctx context.Context, j config.Job, preOK map[string]bool) (js 
 		}
 		js.Result = state.ResultError
 		js.Message = fmt.Sprintf("aws s3 sync a échoué (code %d) ; voir %s.log", code, j.ID)
-		if outcome == awscli.Failed || attempt >= r.d.Retries {
+		if outcome == awscli.Failed || attempt >= retries() {
 			break
 		}
 		log.Warn("nouvelle tentative", "dans", r.d.RetryDelay.String(), "tentative", attempt+2, "code_précédent", code)
@@ -1273,6 +1286,24 @@ func (r *run) job(ctx context.Context, j config.Job, preOK map[string]bool) (js 
 	log.Info("job terminé", "résultat", js.Result, "envois", js.Uploaded, "suppressions", js.Deleted,
 		"ignorés", js.Skipped, "code", js.ExitCode, "tentatives", js.Attempts)
 	return js
+}
+
+// maxSleepRetries : tentatives ajoutées au plus, par boucle, pour des veilles.
+const maxSleepRetries = 3
+
+// retryBudget renvoie le nombre de nouvelles tentatives permises, à lire après chaque
+// échec : une tentative coupée par une mise en veille ne compte pas, dans la limite de
+// maxSleepRetries.
+func (r *run) retryBudget() func() int {
+	seen, _ := r.d.Asleep()
+	extra := 0
+	return func() int {
+		if n, _ := r.d.Asleep(); n > seen {
+			seen = n
+			extra = min(extra+1, maxSleepRetries)
+		}
+		return r.d.Retries + extra
+	}
 }
 
 // timedPreflight lance preflight et ajoute sa durée à js.GuardS.
@@ -1369,6 +1400,7 @@ func (r *run) preflight(ctx context.Context, j config.Job, out io.Writer, log *s
 
 // simulate lance aws s3 sync --dryrun, avec nouvelles tentatives sur les erreurs passagères.
 func (r *run) simulate(ctx context.Context, j config.Job, out io.Writer, log *slog.Logger, js *state.JobStatus) (awscli.Counts, bool) {
+	retries := r.retryBudget()
 	for attempt := 0; ; attempt++ {
 		fmt.Fprintf(out, "== simulation %s ==\n", r.d.Now().Format(time.RFC3339))
 		counts, code, err := r.syncOnce(ctx, j, true, out)
@@ -1390,7 +1422,7 @@ func (r *run) simulate(ctx context.Context, j config.Job, out io.Writer, log *sl
 			return counts, true
 		}
 		js.Result, js.Message = state.ResultError, fmt.Sprintf("simulation en échec (code %d)", code)
-		if outcome == awscli.Failed || attempt >= r.d.Retries {
+		if outcome == awscli.Failed || attempt >= retries() {
 			log.Error("simulation en échec", "code", code)
 			return counts, false
 		}
