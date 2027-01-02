@@ -146,6 +146,7 @@ type bench struct {
 	snaps       vss.Snapshotter                              // clichés ; nil : ceux du système
 	volumeOf    func(string) (vss.Volume, error)             // volume d'une source ; nil : système
 	agentDirs   []string                                     // dossiers de l'agent, jamais archivés
+	asleep      func() (int, time.Duration)                  // veilles vues pendant l'exécution
 }
 
 func newBench(t *testing.T) *bench {
@@ -216,6 +217,7 @@ func (b *bench) run(ctx context.Context, opt Options) state.Status {
 		Snapshots:     b.snaps,
 		VolumeOf:      b.volumeOf,
 		AgentDirs:     b.agentDirs,
+		Asleep:        b.asleep,
 	})
 	if err != nil {
 		b.t.Fatal(err)
@@ -959,5 +961,37 @@ func TestSourceEmptiedDuringSimulationIsNotSynced(t *testing.T) {
 	}
 	if st.ExitCode != ExitGuard {
 		t.Fatalf("code %d", st.ExitCode)
+	}
+}
+
+// Une tentative coupée par une mise en veille ne compte pas dans les nouvelles
+// tentatives, et le bilan signale la veille sans changer le résultat.
+func TestSleepDuringRunIsRetried(t *testing.T) {
+	for _, c := range []struct {
+		name              string
+		cuts, calls, code int
+	}{
+		{"trois veilles", 3, 4, ExitOK},
+		{"veilles sans fin", 100, 6, ExitError}, // 1 essai + 2 tentatives + 3 au plus
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b := newBench(t)
+			slept := 0
+			b.asleep = func() (int, time.Duration) { return slept, time.Duration(slept) * time.Hour }
+			b.aws.behave["DATA"] = func(dry bool, n int) (string, int) {
+				if !dry && n < c.cuts {
+					slept++
+					return "upload failed: connection reset\n", 1
+				}
+				return "", 0
+			}
+			st := b.run(context.Background(), Options{})
+			if st.ExitCode != c.code || b.aws.real("DATA") != c.calls {
+				t.Fatalf("code %d, appels %d", st.ExitCode, b.aws.real("DATA"))
+			}
+			if !strings.Contains(strings.Join(st.Warnings, "\n"), "machine mise en veille") {
+				t.Errorf("veille absente du bilan : %q", st.Warnings)
+			}
+		})
 	}
 }

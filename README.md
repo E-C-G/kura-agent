@@ -33,6 +33,7 @@ Console d'administration associée : [E-C-G/kura-ctl](https://github.com/E-C-G/k
 | 17 | Durcissements (EVO-37 à 41) : test de restauration sans « ok » sans fichier relu ni quarantaine lue, certificat signé à la fin du test seulement, contenu non relu signalé ; écritures qui ne suivent jamais un lien dans les dossiers de l'agent ; suspension toujours signalée, affaiblissements complétés, canal de l'icône réservé à l'agent ; noms de bases, adresses internes du bilan, CLI AWS hors PATH, recompte du garde-fou, numéro du certificat, `KURA_DEV` sous root, simulation de l'éditeur, actions épinglées | **fait** |
 | 18 | Clichés VSS sous Windows (EVO-06) : section `vss`, sources des jobs lues dans un cliché sans writers pris juste avant la synchronisation (second jeu après la pré-tâche), chemins d'origine dans tout ce qui s'affiche, lecture directe et avertissement si le cliché est impossible, `snapshot` au bilan et schéma 4 du webhook, `kura-agent vss test`, contrôles de `validate` (lot 1) ; préparations `zip`, `gpg` et `age` lues dans le même jeu que les jobs (lot 2) ; modèle Windows et page du poste dans la console kura-ctl (lot 3) | lots 1 et 2 **faits** |
 | 19 | Canal de mise à jour (EVO-42) : `update.channel` (`stable`, `beta`, `pre-release`), versions `-alpha.N`, `-beta.N`, `-rc.N`, `self-update --channel`, canal affiché par `status` et l'icône, publication des préversions et correctif stable depuis `release/X.Y` (lot 1) ; `self-update --to-stable`, configuration relue par la version visée avant une descente ou un `--rollback` (lot 2) ; choix du canal dans la console kura-ctl (lot 3) | lots 1 et 2 **faits** |
+| 20 | Mise en veille pendant une sauvegarde : veille automatique bloquée pendant `run` sous Windows, reprise au réveil sans perdre de tentative, veille signalée au bilan | **fait** |
 
 Commandes disponibles : `run`, `validate`, `status`, `history`, `credentials`, `import`, `install`, `config`,
 `uninstall`, `suspend`, `tray`, `self-update`, `restore`, `verify`, `certificate`, `vss`, `version`.
@@ -59,6 +60,7 @@ séparées, un fichier par système, et recensées dans `internal/platform` :
 | test de restauration | `verify` | oui | oui ; le contrôle d'une sauvegarde SQL Server (`RESTORE VERIFYONLY`) suit l'export SQL Server, Windows seul |
 | certificat de PRA | `certificate`, `pkg/pra` | oui | oui (clé dans le coffre de chaque système) |
 | clichés VSS | `vss`, `runner` (section `vss`, `kura-agent vss test`) | oui | non pris en charge (clichés LVM, btrfs, ZFS : EVO-26) |
+| blocage de la mise en veille | `power` (pendant `run`) | oui | non pris en charge |
 
 Hors Windows, une commande qui a besoin d'une fonction absente s'arrête tout de suite et dit ce
 qui manque. Sous Linux, toutes les commandes fonctionnent sauf `tray` (avec `sudo` pour le coffre
@@ -1162,6 +1164,25 @@ durée d'une nuit (`duration_s`, `guard_s` de `status.json`) et ajuster `max_dur
 La déconnexion d'un utilisateur du serveur n'interrompt pas la sauvegarde ; Ctrl+C l'annule (code 6).
 Dépasser `max_duration` termine l'exécution en erreur (code 2).
 
+### Mise en veille et session verrouillée
+
+Sous Windows, `run` demande au système de ne pas se mettre en veille tant que la sauvegarde, son
+bilan et le test de restauration qui la suit ne sont pas finis (`PowerSetRequest`, visible avec
+`powercfg /requests`). L'écran s'éteint et la session se verrouille comme d'habitude. Windows
+passe outre dans deux cas :
+
+- une veille demandée par l'utilisateur : capot fermé, bouton, menu Démarrer ;
+- un PC en veille moderne (S0, voir `powercfg /a`) **sur batterie** : la demande tombe cinq
+  minutes après le délai de veille. Brancher le PC à l'heure de la sauvegarde.
+
+Si la machine s'endort quand même, la sauvegarde reprend au réveil : une tentative coupée par une
+veille ne compte pas dans les nouvelles tentatives (trois de plus au maximum par job), et le bilan
+le signale dans `warnings`, sans changer le résultat. Le temps de veille compte dans
+`max_duration`.
+
+L'agent ne réveille pas un PC déjà en veille à l'heure prévue : avec `run_if_missed`, la
+sauvegarde part après le réveil.
+
 ### Fichiers verrouillés (`locked_files`)
 
 Un logiciel qui garde ses fichiers ouverts en exclusif (base de gestion sur un serveur de bureau à distance,
@@ -2219,6 +2240,7 @@ internal/execx/     lancement d'aws.exe sans fenêtre, arrêt garanti
 internal/lock/      verrou d'exécution (run.lock)
 internal/machine/   système de la machine pour le bilan (registre, os-release, sw_vers), un fichier par système
 internal/diskfree/  espace libre et taille d'un volume, racine ou point de montage
+internal/power/     mise en veille automatique bloquée pendant run (Windows), veilles repérées pendant une exécution
 internal/state/     status.json, history.jsonl, locked.json, suspend.json et suspensions.jsonl
 internal/history/   bilan d'une période tiré de history.jsonl : prévues et manquées, taux, trous, durées, jobs, préparations ; texte (text.go) partagé par kura-agent history et l'icône
 internal/report/    bilan vers healthchecks (texte, text.go) ou webhook (JSON, schéma 4), file d'attente pending ; signaux de désactivation (protection.go, protection_changed)

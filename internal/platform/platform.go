@@ -17,6 +17,7 @@
 //	test de restauration          verify                          oui       oui (SQL Server : Windows, comme l'export)
 //	certificat de PRA             certificate, pkg/pra            oui       oui
 //	clichés VSS                   vss, runner (vss.enabled)       oui       non (EVO-26 : LVM, btrfs, ZFS)
+//	veille bloquée                power, cmd/kura-agent run       oui       non
 //
 // Hors Windows, une fonction non encore écrite renvoie une NotImplementedError, et les
 // commandes qui en ont besoin s'arrêtent dès le départ avec un message clair. Les
@@ -46,10 +47,11 @@ const (
 	SQLServerExport                    // export SQL Server par sqlcmd (préparation db_export)
 	DockerVolume                       // archive de volumes Docker (préparation docker_volume)
 	Snapshots                          // clichés VSS des sources (section vss, kura-agent vss test)
+	KeepAwake                          // mise en veille automatique bloquée pendant run
 )
 
 // All : toutes les fonctions, dans l'ordre d'affichage.
-var All = []Feature{Scheduling, Vault, Install, AWSCLISetup, Tray, AppControl, SQLServerExport, DockerVolume, Snapshots}
+var All = []Feature{Scheduling, Vault, Install, AWSCLISetup, Tray, AppControl, SQLServerExport, DockerVolume, Snapshots, KeepAwake}
 
 var labels = map[Feature]string{
 	Scheduling:      "planification",
@@ -61,6 +63,7 @@ var labels = map[Feature]string{
 	SQLServerExport: "export SQL Server",
 	DockerVolume:    "volumes Docker",
 	Snapshots:       "clichés VSS",
+	KeepAwake:       "blocage de la mise en veille",
 }
 
 func (f Feature) String() string {
